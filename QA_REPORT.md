@@ -1433,3 +1433,471 @@ The trade-off I would flag is not Firefox support but *which* tags the walk may 
   `python3 .verify/qa_tiles_artifacts.py` until it prints `RESULT: MATCH`.
 * **Not a ship gate, but required before release:** the manual Chrome + Firefox smoke test on the home
   feed, a watch page and `youtube.com/results` (this environment cannot run it).
+
+## Addendum 2 — 2026-11-24 — DEF-1 re-verification: container wrappers must not hide organic results
+
+Ticket: `tkt_e4756f40-b2bd-4e62-8b79-06a982b92c87` (QA re-verification before the Release Engineer repackages)
+Fix under test: `tkt_582388e8-6c7d-404a-8120-3de46005d079` (Developer, closes **DEF-1** from the addendum above),
+committed as `602c7e2ec6bcdc563e8d307d0e638d7251d9eadd "fix"` (SafeBlock Release Engineer, 2026-11-24 19:35).
+The pre-fix script is **`2a48baf3115cfa1fb3a515ce74ea5c679751d285`** (`HEAD~1`), not `HEAD`.
+Environment: Linux, Node v22.23.5, Python 3.12.3, workspace `/home/agentroost/safeblock`, working tree clean at
+`602c7e2` when the runs below were made.
+Method: **QA's own** harnesses (`.verify/qa_tiles_*`), not the Developer's `.verify/dev_*.js`. They boot the real
+`lib/compat.js` + `lib/settings.js` + `content/youtube.js` chain in `node:vm` against a stub YouTube tree and
+evaluate the injected stylesheet by real selector matching (tag / `#id` / `.class` / descendant); the matcher throws
+on `:has(`, `>`, `+`, `~` and attribute selectors rather than faking a match. **No browser is available in this
+environment, so nothing below is a live-YouTube result — the live-browser gap is not verified (§5.1).**
+
+**Verdict: PASS for the DEF-1 source fix.** The four reported shapes behave correctly on the current source, the
+probe that failed before the fix now passes, the negative control still fails on the pre-fix script, and gating,
+pruning and hygiene are intact. Two things are **not** clean and neither is caused by the fix itself:
+DEF-2/DEF-3 (the packaged zip and bundle) are still stale and must be rebuilt by the Release Engineer, and one
+**new Low defect (DEF-4)** was found — the container guard is an allowlist of five renderers, so a container holding
+an ad plus a first-party renderer *outside* that list is still hidden in full (§4).
+
+### 1. PASS/FAIL table
+
+| # | Check | Command actually run | Observed output | Verdict |
+|---|---|---|---|---|
+| 1 | Probe exits 0 on the current source (it exited 1 with `FAIL P1/P2` before the fix) | `node .verify/qa_tiles_section_probe.js` | exit **0**, `9 probe case(s) passed` (§2.1) | **PASS** |
+| 2 | P1 — `ytd-item-section-renderer` holding an ad + organic results is **not** hidden; organics visible | same command | `PASS P1 search: …`; `organic … hidden_by=null marker_on_section=false` (§2.1) | **PASS** |
+| 3 | P2 — `ytd-rich-section-renderer` holding an ad + a first-party shelf is **not** hidden | same command | `PASS P2 rich section: …`; `section marker=false shelf hidden_by=null ad hidden_by="ytd-ad-slot-renderer"` (§2.1) | **PASS** |
+| 4 | The ad renderer inside those containers is still hidden **by its own selector** | same command | `ad hidden_by="ytd-promoted-sparkles-text-search-renderer"` (P1), `ad hidden_by="ytd-ad-slot-renderer"` (P2) | **PASS** |
+| 5 | A single-cell `ytd-rich-item-renderer` holding only an ad is still hidden in full (no empty cell) | same command | `PASS N3 …`; `cell marker=true cell hidden_by=".safeblock-hidden-tile"` (§2.1) | **PASS** |
+| 6 | New stub case (1): item-section, 1 ad + 3 organic `ytd-video-renderer` → organics visible, ad hidden by own rule, container unmarked | same command | `PASS N1 …`; three `organic … hidden_by=null`, `section marker=false` (§2.1) | **PASS** |
+| 7 | New stub case (2): rich-section, ad + first-party shelf → same | same command | `PASS N2 …`; `shelf hidden_by=null section marker=false` (§2.1) | **PASS** |
+| 8 | New stub case (3): single-cell item-renderer, ad only → fully hidden, no empty cell | same command | `PASS N3 …` (§2.1) | **PASS** |
+| 9 | New stub case (4): cell holding an ad **and** a first-party card — record what happens, judge it | same command | `PASS N4 …`: the whole cell is hidden, so the card sharing it is hidden too; the affected set inside `#contents` is exactly the two ad-bearing cells + the ad-only section, no organic cell touched → **acceptable** (§2.1, §3.1) | **PASS** (judged acceptable) |
+| 10 | Stale-marker pruning on a recycled node | same command | `PASS N5 …`: `marker before recycle=true after pass=false new card hidden_by=null` (§2.1) | **PASS** |
+| 11 | Gating re-check with the new container logic: off at boot / toggle off / toggle on | `node .verify/qa_tiles_section_probe.js`; `node .verify/qa_tiles_dom.js` | `PASS N6 …` + the four `gating:` rows of the dom harness (§2.4) | **PASS** |
+| 12 | Observer-target limitation re-checked (measured, not an assertion) | `node .verify/qa_tiles_section_probe.js` | `DEMONSTRATED N7: feed mutations do not reach a player-scoped observer; the container keeps its boot-time marker until some other trigger schedules a pass` (§2.5) | **DOCUMENTED — residual risk L-1 (Low, pre-existing)** |
+| 13 | `node .verify/qa_tiles_dom.js` exits 0 on the current source | `node .verify/qa_tiles_dom.js` | exit **0**, `15 checks passed` (§2.2) | **PASS** |
+| 14 | Negative control against the **pre-fix** script exits 1 (harness still has teeth) | `node .verify/qa_tiles_dom.js --script .verify/prefix_youtube.js` | exit **1**, `1 check(s) failed` — `the ytd-item-section-renderer holding organic results was marked` (§2.2) | **PASS** (control fails as required) |
+| 15 | Negative control against the older pre-whole-tile script still exits 1 | `node .verify/qa_tiles_dom.js --script .verify/old_youtube.js` | exit **1**, `9 check(s) failed` (§2.2) | **PASS** |
+| 16 | `node .verify/qa_tiles_static.js` exits 0; diff review of the DEF-1 fix only | `node .verify/qa_tiles_static.js` | exit **0**, `14 static checks passed` (§2.3) | **PASS** |
+| 17 | Static review itself has teeth (the DEF-1 checks fail on the pre-fix script) | `node .verify/qa_tiles_static.js --script .verify/prefix_youtube.js` | exit **1**, `4 static check(s) failed` (§2.3) | **PASS** |
+| 18 | Diff of the fix touches no product source except `content/youtube.js` | `node .verify/qa_tiles_static.js`; `git diff --name-only 2a48baf 602c7e2` | `changed paths in fix commit: ["QA_REPORT.md","README.md","content/youtube.js","manifest.json"]`; `changed paths under content/ lib/ popup/ options/ rules/ or manifest.json: ["content/youtube.js","manifest.json"]` (§2.3) | **PASS** |
+| 19 | `TILE_CONTAINER_TAGS` still contains `ytd-rich-section-renderer` + `ytd-item-section-renderer`; the walk no longer marks a container holding first-party content; `ytd-rich-grid-media` gone from the wrapper tags | same command | `TILE_CONTAINER_TAGS (2): ["ytd-rich-section-renderer","ytd-item-section-renderer"]`; `TILE_WRAPPER_TAGS (3)` without `ytd-rich-grid-media`; `shouldHideTile` body dumps `isTileContainer` + `!containsFirstPartyContent` (§2.3) | **PASS** |
+| 20 | No new timers/polling, `eval`, remote fetch or `:has(` introduced | same command | `setTimeout: new=1 pre-fix=1`, `setInterval: new=0 pre-fix=0`, `requestAnimationFrame: new=0 pre-fix=0`; `eval/new Function: 0`; `fetch/…: 0`; `:has( occurrences: 0` (§2.3) | **PASS** |
+| 21 | Packaging state: zip / bundle vs current source | `python3 .verify/qa_tiles_artifacts.py` | exit 0 (compares, does not assert) — `RESULT: STALE …`; zip `manifest.json` still `"version": "0.1.0"` (§2.6) | **FAIL — DEF-2 (Medium), DEF-3 (Low) still open** |
+| 22 | Broader regressions re-run | `node .verify/check_scope.js`; `check_resource_types.js`; `check_amo_manifest.js`; `check_youtube_feed.js` | exit 0 each; `8 / 12 / 6 / 8` PASS lines, 0 FAIL (§2.7) | **PASS** |
+| 23 | JSON validity after the change | `python3 -m json.tool manifest.json` ×1 and `rules/ads_trackers.json`, `rules/adult_filter.json` | 3/3 exit 0 (§2.7) | **PASS** |
+| 24 | `node --check` batch | `node --check` on 6 product files + 4 QA harness files | `ok=10 bad=0` (§2.7) | **PASS** |
+| 25 | New defect search (containers with a first-party renderer outside the allowlist) | `node .verify/qa_tiles_section_probe.js` | `DEMONSTRATED N8 (DEF-4): a container holding an ad plus a ytd-channel-renderer is still hidden in full` (§2.5) | **DEFECT — DEF-4 (Low)** |
+
+### 2. Commands and verbatim output
+
+#### 2.1 Probe — `node .verify/qa_tiles_section_probe.js` (exit 0, 9 probe case(s) passed)
+
+```
+$ node .verify/qa_tiles_section_probe.js
+INFO section: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-search> > <div id=container> > <ytd-two-column-search-results-renderer> > <div id=primary> > <ytd-section-list-renderer> > <div id=contents> > <ytd-item-section-renderer id=search-mixed-section>
+INFO ad hidden_by="ytd-promoted-sparkles-text-search-renderer"
+INFO organic result <ytd-video-renderer id=search-organic-1>: hidden_by=null marker_on_section=false
+INFO organic result <ytd-video-renderer id=search-organic-2>: hidden_by=null marker_on_section=false
+PASS P1 search: promoted ad hidden without hiding the organic results in the same section
+INFO section: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-browse> > <ytd-two-column-browse-results-renderer> > <div id=primary> > <ytd-rich-grid-renderer> > <div id=contents> > <ytd-rich-section-renderer id=rich-section-ad>
+INFO marker at boot=true observer deliveries=0 timers fired by yt-navigate-finish=1
+INFO after re-evaluation: section marker=false shelf hidden_by=null ad hidden_by="ytd-ad-slot-renderer"
+PASS P2 rich section: ad tile hidden without hiding an organic shelf in the same section
+INFO marker on ytd-rich-grid-media=false outer cell marker=true outer cell hidden_by=".safeblock-hidden-tile"
+PASS P3 ad anchor nested inside ytd-rich-grid-media collapses the OUTER ytd-rich-item-renderer
+INFO section: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-search> > <div id=container> > <ytd-two-column-search-results-renderer> > <div id=primary> > <ytd-section-list-renderer> > <div id=contents> > <ytd-item-section-renderer id=n1-mixed-section>
+INFO section marker=false hidden_by=null
+INFO ad hidden_by="ytd-promoted-sparkles-text-search-renderer"
+INFO organic <ytd-video-renderer id=n1-organic-1> hidden_by=null
+INFO organic <ytd-video-renderer id=n1-organic-2> hidden_by=null
+INFO organic <ytd-video-renderer id=n1-organic-3> hidden_by=null
+PASS N1 ytd-item-section-renderer: 1 ad + 3 organic results -> organics visible, ad hidden by its own rule, container unmarked
+INFO section: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-browse> > <ytd-two-column-browse-results-renderer> > <div id=primary> > <ytd-rich-grid-renderer> > <div id=contents> > <ytd-rich-section-renderer id=n2-mixed-rich-section>
+INFO section marker=false hidden_by=null
+INFO shelf hidden_by=null ad hidden_by="ytd-ad-slot-renderer"
+PASS N2 ytd-rich-section-renderer: ad + first-party shelf -> shelf visible, ad hidden by its own rule, section unmarked
+INFO cell: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-browse> > <ytd-two-column-browse-results-renderer> > <div id=primary> > <ytd-rich-grid-renderer> > <div id=contents> > <ytd-rich-item-renderer id=ad-cell>
+INFO cell marker=true cell hidden_by=".safeblock-hidden-tile" inner ad hidden_by="ytd-ad-slot-renderer"
+PASS N3 single-cell ytd-rich-item-renderer holding only an ad -> fully hidden, no empty cell
+INFO cell: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-browse> > <ytd-two-column-browse-results-renderer> > <div id=primary> > <ytd-rich-grid-renderer> > <div id=contents> > <ytd-rich-item-renderer id=fp-video-1>
+INFO cell marker=true cell hidden_by=".safeblock-hidden-tile" first-party card hidden_by=".safeblock-hidden-tile" ad hidden_by="ytd-ad-slot-renderer"
+INFO sibling cells: ad-cell marker=true other organic cell hidden_by=null
+INFO marked nodes inside #contents: ["<ytd-rich-item-renderer id=ad-cell>","<ytd-rich-item-renderer id=fp-video-1>","<ytd-rich-section-renderer id=rich-section-ad>"]
+PASS N4 a single cell holding an ad + a first-party card hides the whole cell, siblings untouched (judged acceptable)
+INFO marker before recycle=true after pass=false new card hidden_by=null
+PASS N5 stale-marker pruning: a recycled cell is unmarked and its new first-party card is visible
+INFO off at boot: {"style":false,"markers":0,"observers":0,"timers":0}
+INFO after toggle on: {"style":true,"cellMarked":true,"sectionMarked":false,"organicsHidden":0}
+INFO after toggle off: {"style":false,"markers":0}
+INFO after toggle on again: {"style":true,"cellMarked":true,"sectionMarked":false}
+PASS N6 gating: off at boot = no style/marker; on = ad-only cell marked, mixed container not; off strips style + all markers; on restores
+INFO N7 observer target=<div id=movie_player>
+INFO N7 feed mutation delivered=0 timers=0 section still marked=true late shelf hidden_by=".safeblock-hidden-tile"
+DEMONSTRATED N7: feed mutations do not reach a player-scoped observer; the container keeps its boot-time marker until some other trigger schedules a pass
+INFO N7 after yt-navigate-finish: section marked=false late shelf hidden_by=null
+INFO N8 section: <html> > <body> > <ytd-app> > <ytd-page-manager> > <ytd-search> > <div id=container> > <ytd-two-column-search-results-renderer> > <div id=primary> > <ytd-section-list-renderer> > <div id=contents> > <ytd-item-section-renderer id=n8-channel-section>
+INFO N8 section marker=true channel result hidden_by=".safeblock-hidden-tile" ad hidden_by="ytd-promoted-sparkles-text-search-renderer"
+DEMONSTRATED N8 (DEF-4): a container holding an ad plus a ytd-channel-renderer is still hidden in full - FIRST_PARTY_CONTENT_SELECTOR is an allowlist
+
+9 probe case(s) passed
+[exit code: 0]
+```
+
+What this proves, case by case:
+
+* **P1/P2 (the two rows that failed before the fix).** Both containers are now left visible
+  (`marker=false`, `hidden_by=null`) while the ad inside them is still hidden by its own selector. The organic
+  results and the organic shelf remain visible. Before the fix these same two rows printed
+  `first-party organic result <ytd-video-renderer id=search-organic-1> is hidden (section marked: true)` and
+  `first-party shelf in the same rich section is hidden (section marked: true)` (§2.4 of the addendum above).
+* **P3.** `ytd-rich-grid-media` is no longer a wrapper tag, so an ad anchor nested inside a grid card is collapsed
+  at the outer `ytd-rich-item-renderer` cell (`outer cell marker=true`), not at the card. This was
+  residual risk §5.3 of the addendum above and it is now fixed.
+* **N1/N2 (new stub cases 1 and 2).** Container unmarked, all three organic results visible, ad hidden by its own
+  rule — the fix holds for a freshly built shape as well as for the fixtures.
+* **N3 (new stub case 3).** An ad-only single cell is still fully collapsed: the cell carries the marker and is
+  matched by the marker rule, so no empty grid cell is left and the primary whole-tile behaviour did not regress.
+* **N4 (new stub case 4).** One cell holding an ad **and** a first-party card hides the whole cell, so the card
+  sharing that cell disappears with the ad (`first-party card hidden_by=".safeblock-hidden-tile"`). The blast
+  radius is one cell: the marked set inside `#contents` is exactly `#ad-cell`, `#fp-video-1` and the ad-only
+  `#rich-section-ad`, and the untouched organic cell `#fp-video-2` reports `hidden_by=null`. **QA judges this
+  acceptable**: `ytd-rich-item-renderer` is one grid cell = one card on YouTube, so nothing beyond that one card
+  can be lost, which is precisely the container-level failure DEF-1 was about. Recorded as an observation, not a
+  defect.
+* **N5.** A marked cell that YouTube recycles for an ordinary card is unmarked by the next pass and the new card is
+  visible (`after pass=false new card hidden_by=null`) — the prune step is live, not just documented.
+
+#### 2.2 Main harness and both negative controls
+
+```
+$ node .verify/qa_tiles_dom.js
+… 15 PASS lines, incl.
+PASS DEF-1 regression: a container holding an ad plus first-party items is not marked or hidden
+PASS gating: adBlocking=false at boot -> no style, no marker, no observer, no timer
+15 checks passed
+[exit code: 0]
+
+$ sha256sum .verify/prefix_youtube.js
+44008004ff5d2cc9b4c516bd57c9811de2ffbde20462ffc141b1217aefb71fb3  .verify/prefix_youtube.js   (= git show 2a48baf:content/youtube.js)
+$ node .verify/qa_tiles_dom.js --script .verify/prefix_youtube.js
+FAIL DEF-1 regression: a container holding an ad plus first-party items is not marked or hidden - the ytd-item-section-renderer holding organic results was marked
+1 check(s) failed
+[exit code: 1]
+
+$ node .verify/qa_tiles_dom.js --script .verify/old_youtube.js      # pre-whole-tile script, sha 678242a5…
+9 check(s) failed
+[exit code: 1]
+```
+
+The failure lines that show the pre-fix script really does hide organic content (same harness, `--script` = `2a48baf`):
+
+```
+INFO item section: marker=true hidden_by=".safeblock-hidden-tile" ad hidden_by="ytd-promoted-sparkles-text-search-renderer"
+INFO organic <ytd-video-renderer id=def1-organic-1> hidden_by=".safeblock-hidden-tile"
+INFO organic <ytd-video-renderer id=def1-organic-2> hidden_by=".safeblock-hidden-tile"
+INFO organic <ytd-video-renderer id=def1-organic-3> hidden_by=".safeblock-hidden-tile"
+INFO rich section: marker=true shelf hidden_by=".safeblock-hidden-tile" ad hidden_by="ytd-ad-slot-renderer"
+```
+
+**A harness gap had to be closed first, and it is reported rather than hidden:** the dom harness as it stood after
+the first addendum was **green on the pre-fix script** —
+`node .verify/qa_tiles_dom.js --script .verify/prefix_youtube.js` returned exit **0** / `14 checks passed` before I
+added the `DEF-1 regression` case, because no fixture in it put an ad and first-party items in the same container.
+That made the required negative control vacuous for this fix, so the case was added (§3.2). With it, the harness is
+green at `602c7e2` and red at `2a48baf`.
+
+#### 2.3 Static review — `node .verify/qa_tiles_static.js` (exit 0, 14 static checks passed)
+
+```
+$ node .verify/qa_tiles_static.js
+script under review: content/youtube.js
+fix commit: 602c7e2ec6bcdc563e8d307d0e638d7251d9eadd (fix)
+baseline (pre-fix) commit: 2a48baf3115cfa1fb3a515ce74ea5c679751d285 (Block sponsored tiles in youtube)
+HIDE_SELECTORS (16): ["#player-ads",".ytp-ad-overlay-container","ytd-display-ad-renderer",".ytp-ad-module","ytd-ad-slot-renderer","ytd-in-feed-ad-layout-renderer","ytd-promoted-sparkles-web-renderer","ytd-promoted-video-renderer","ytd-compact-promoted-video-renderer","ytd-promoted-sparkles-text-search-renderer","ytd-search-pyv-renderer","ytd-companion-slot-renderer","ytd-banner-promo-renderer","ytd-statement-banner-renderer","ytd-brand-video-shelf-renderer","#masthead-ad"]
+TILE_WRAPPER_TAGS (3): ["ytd-rich-item-renderer","ytd-rich-section-renderer","ytd-item-section-renderer"]
+INFO changed paths in fix commit: ["QA_REPORT.md","README.md","content/youtube.js","manifest.json"]
+INFO diffstat: QA_REPORT.md       | 405 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ README.md          |  63 ++++++---
+ content/youtube.js |  85 +++++++++--
+ manifest.json      |   2 +-
+ 4 files changed, 530 insertions(+), 25 deletions(-)
+INFO changed paths under content/ lib/ popup/ options/ rules/ or manifest.json: ["content/youtube.js","manifest.json"]
+INFO non-code paths in the commit: ["QA_REPORT.md","README.md"]
+PASS the fix changes no product source file except content/youtube.js
+INFO ytd-rich-grid-media removed from the wrapper list; the walk now reaches the outer cell
+PASS TILE_WRAPPER_TAGS still lists the two container tags and no longer holds ytd-rich-grid-media
+INFO TILE_CONTAINER_TAGS (2): ["ytd-rich-section-renderer","ytd-item-section-renderer"]
+PASS TILE_CONTAINER_TAGS contains ytd-rich-section-renderer and ytd-item-section-renderer
+INFO shouldHideTile body: { if (!containsAdRenderer(tile)) { return false; } if (!isTileContainer(tile)) { return true; } return !containsFirstPartyContent(tile); }
+PASS the walk no longer marks a container that holds first-party content
+INFO FIRST_PARTY_CONTENT_SELECTOR: ["ytd-video-renderer","ytd-rich-grid-media","ytd-compact-video-renderer","ytd-shelf-renderer","ytd-grid-video-renderer"]
+PASS FIRST_PARTY_CONTENT_SELECTOR covers the first-party renderers that share a container with an ad
+INFO eval/new Function occurrences: 0
+PASS no eval / new Function / dynamic code in content/youtube.js
+INFO fetch/XMLHttpRequest/WebSocket/importScripts/sendBeacon occurrences: 0
+PASS no remote fetch or network API in content/youtube.js
+INFO console.* occurrences: 0
+PASS no console logging of page data
+INFO forbidden selectors ["ytd-video-renderer","ytd-merch-shelf-renderer","ytd-rich-grid-media","ytd-shelf-renderer","*"] absent from HIDE_SELECTORS
+PASS HIDE_SELECTORS contains no first-party content selector
+INFO :has( occurrences: 0; 3 wrapper tags are collapsed in JS instead
+PASS no :has( parent selector anywhere in the file
+INFO setTimeout: new=1 pre-fix=1
+INFO setInterval: new=0 pre-fix=0
+INFO requestAnimationFrame: new=0 pre-fix=0
+INFO clearTimeout: new=1 pre-fix=1
+INFO clearInterval: new=0 pre-fix=0
+INFO DEBOUNCE_MS: 250
+PASS no new timers or polling versus the pre-fix script
+INFO addEventListener(: new=0 pre-fix=0
+INFO removeEventListener(: new=0 pre-fix=0
+INFO document/window[method]( registration site: new=2 pre-fix=2
+INFO yt-navigate-finish listener: new=1 pre-fix=1
+INFO popstate listener: new=1 pre-fix=1
+INFO storage.onChanged.addListener: new=2 pre-fix=2
+PASS no new event listeners versus the pre-fix script
+INFO observe options: childList: true, subtree: true, attributes: true, attributeFilter: ["class"]
+PASS MutationObserver wiring is byte-identical to the pre-fix script
+INFO node --check content/youtube.js: exit 0
+PASS content/youtube.js still parses (node --check)
+
+14 static checks passed
+[exit code: 0]
+```
+
+(The `baseline (pre-fix) commit` line is the script's own `git rev-parse HEAD^` output; `2a48baf` is the pre-fix
+script, `602c7e2` is the fix. The four DEF-1 checks the script adds are listed below and would fail on the pre-fix
+source — see the teeth run.)
+
+The same script run against the pre-fix source, to show the DEF-1 checks are not vacuous:
+
+```
+$ node .verify/qa_tiles_static.js --script .verify/prefix_youtube.js
+FAIL TILE_WRAPPER_TAGS still lists the two container tags and no longer holds ytd-rich-grid-media - ytd-rich-grid-media is still a wrapper tag (the walk stops at the card, not the cell)
+FAIL TILE_CONTAINER_TAGS contains ytd-rich-section-renderer and ytd-item-section-renderer - TILE_CONTAINER_TAGS array not found
+FAIL the walk no longer marks a container that holds first-party content - shouldHideTile not found
+FAIL FIRST_PARTY_CONTENT_SELECTOR covers the first-party renderers that share a container with an ad - FIRST_PARTY_CONTENT_SELECTOR array not found
+4 static check(s) failed
+[exit code: 1]
+```
+
+**Diff review of the DEF-1 fix (`git diff 2a48baf 602c7e2 -- content/youtube.js`, 85 lines changed).** Read hunk by
+hunk: (a) header comment now explains the container rule; (b) `TILE_WRAPPER_TAGS` loses `ytd-rich-grid-media` and the
+comment explains why; (c) `TILE_CONTAINER_TAGS` and `FIRST_PARTY_CONTENT_SELECTOR` are added; (d) `isTileContainer()`
+is added next to `isTileWrapper()`; (e) `containsFirstPartyContent()` and `shouldHideTile()` are added and
+`hideAdTiles()` now gates *both* the marking and the pruning on `shouldHideTile()`. No dead code, no debug output, no
+unrelated refactor, no new timer/interval/`requestAnimationFrame`/listener/observer option, no `eval`, no remote
+fetch, no `:has(`. The only other paths in the commit are `manifest.json` (version 0.1.0 → 0.1.1, a different
+ticket), `README.md` (docs, `tkt_a1741f2c`) and `QA_REPORT.md` (the addendum above, authored by QA and committed by
+the Release Engineer) — none of them is a product source file.
+
+#### 2.4 Gating re-run (off at boot / toggle off / toggle on)
+
+Probe (`N6`, container-aware):
+
+```
+INFO off at boot: {"style":false,"markers":0,"observers":0,"timers":0}
+INFO after toggle on: {"style":true,"cellMarked":true,"sectionMarked":false,"organicsHidden":0}
+INFO after toggle off: {"style":false,"markers":0}
+INFO after toggle on again: {"style":true,"cellMarked":true,"sectionMarked":false}
+PASS N6 gating: off at boot = no style/marker; on = ad-only cell marked, mixed container not; off strips style + all markers; on restores
+```
+
+Dom harness (four rows, unchanged assertions):
+
+```
+INFO off-boot: style=false markers=0 observers=0 timers=0 docListeners=0 windowListeners=0 storageListeners=1
+PASS gating: adBlocking=false at boot -> no style, no marker, no observer, no timer
+INFO toggle-on: style=true markers=<ytd-rich-item-renderer id=ad-cell>,<ytd-rich-section-renderer id=rich-section-ad>,<ytd-item-section-renderer id=search-ad-section> observers=1 docListeners=1 windowListeners=1
+PASS gating: toggle on -> style + markers + observer + nav listeners return
+INFO toggle-off: pendingTimersBefore=1 pendingTimersAfter=0 style=false markers=0 observers connected=0 docListeners=0 windowListeners=0
+PASS gating: toggle off -> style removed AND marker class stripped from every wrapper
+INFO toggle-on#2: style=true markers=<ytd-rich-item-renderer id=ad-cell>,<ytd-rich-section-renderer id=rich-section-ad>,<ytd-item-section-renderer id=search-ad-section>
+PASS gating: toggle on again -> style and markers restored
+```
+
+#### 2.5 Pruning and the observer-target limitation (measured)
+
+`N5` (pruning on a recycled node) is quoted in §2.1. `N7` is the observer-target limitation the ticket asked me to
+re-check; it is a **measured demonstration, not a pass/fail expectation**, because the behaviour predates this fix
+(addendum above, §5.4):
+
+```
+INFO N7 observer target=<div id=movie_player>
+INFO N7 feed mutation delivered=0 timers=0 section still marked=true late shelf hidden_by=".safeblock-hidden-tile"
+DEMONSTRATED N7: feed mutations do not reach a player-scoped observer; the container keeps its boot-time marker until some other trigger schedules a pass
+INFO N7 after yt-navigate-finish: section marked=false late shelf hidden_by=null
+```
+
+Reading: when a `#movie_player` exists the observer watches the player subtree, so a first-party item that appears
+later in a feed section is not what triggers a pass; until something else does (SPA navigation, `popstate`, a toggle,
+or a player mutation) the container keeps the marker it earned while it held only the ad. `yt-navigate-finish` then
+prunes it correctly. Severity **Low**: the watch page is the only surface with a player, its feed sections are
+`#secondary`/related, and SPA navigation is the normal path by which those sections change. No ticket filed — the
+behaviour is unchanged by this fix and was already recorded; it is listed as L-1 in §5.
+
+#### 2.6 Packaging state — `python3 .verify/qa_tiles_artifacts.py` (exit 0, reported STALE)
+
+```
+source content/youtube.js: bytes=16495 sha256=87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4
+source has hideAdTiles(): True | has safeblock-hidden-tile: True
+zip content/youtube.js: bytes=8713 sha256=678242a5df6ddaddbabeb7be9d4e8c2c9a2604b4fb10525b7a60f3000625f61d
+zip has hideAdTiles(): False | has safeblock-hidden-tile: False
+zip matches source: False
+zip other entries: compared=17 mismatching=['content/youtube.js', 'manifest.json']
+bundle heads: 331517e8bf98fd30009d0f2d24e88c617952ff85 refs/heads/main
+bundle refs/heads/main: 331517e8bf98fd30009d0f2d24e88c617952ff85
+bundle main:content/youtube.js: bytes=8713 sha256=678242a5df6ddaddbabeb7be9d4e8c2c9a2604b4fb10525b7a60f3000625f61d
+bundle has hideAdTiles(): False
+bundle matches source: False
+
+RESULT: STALE -> zip content/youtube.js is stale; bundle refs/heads/main 331517e predates the change
+[exit code: 0]
+```
+
+Independently confirmed on the archive itself:
+
+```
+$ python3 -c 'import zipfile,json; print(json.loads(zipfile.ZipFile("safeblock-extension.zip").read("manifest.json"))["version"])'
+0.1.0
+```
+
+So the zip still ships the pre-whole-tile script **and** manifest version 0.1.0, and the bundle's `main` is
+`331517e`. **DEF-2 (Medium) and DEF-3 (Low) remain open**; they are the Release Engineer's job under
+`tkt_a4e5d20e-c281-417d-b734-b511c3869804`, not QA's, and QA did not touch either artifact.
+
+#### 2.7 Broader checks re-run after the fix
+
+```
+$ node .verify/check_scope.js             -> exit 0 (8 PASS, 0 FAIL)
+$ node .verify/check_resource_types.js    -> exit 0 (12 PASS, 0 FAIL)
+$ node .verify/check_amo_manifest.js      -> exit 0 (6 PASS, 0 FAIL)
+$ node .verify/check_youtube_feed.js      -> exit 0 (8 PASS, 0 FAIL)
+$ python3 -m json.tool manifest.json rules/ads_trackers.json rules/adult_filter.json -> 3/3 exit 0
+$ node --check content/youtube.js lib/compat.js lib/settings.js lib/rules.js popup/popup.js \
+    options/options.js .verify/qa_tiles_lib.js .verify/qa_tiles_dom.js \
+    .verify/qa_tiles_static.js .verify/qa_tiles_section_probe.js -> ok=10 bad=0
+```
+
+(The Developer's `.verify/dev_container_probe.js` / `.verify/dev_youtube_tile.js` were **not** used as evidence.)
+
+### 3. QA harness changes made for this re-verification (disclosed in full)
+
+These are QA-owned, gitignored files under `.verify/`; no product file was touched.
+
+1. **`qa_tiles_section_probe.js` rewritten.** P1 kept as-is. P2's trigger was corrected: it previously appended the
+   shelf after boot and then relied on the harness mutation flush, but the observer is on `#movie_player` on that
+   fixture, so the flush delivered **0** records and the assertion measured a *stale* marker rather than the fix
+   (measured in `N7`). P2 now re-evaluates through `yt-navigate-finish`, the event the script really listens for, and
+   keeps the strict assertion (section unmarked, shelf visible, ad still hidden). P3 changed from a "risk demo" into
+   an assertion, since the risk it modelled is now fixed. New cases N1–N6 are the ticket's four stub cases plus
+   pruning and container-aware gating; N7 (observer limitation) and N8 (DEF-4) are measured demonstrations that do
+   not fail the run and are labelled as such.
+2. **`qa_tiles_dom.js`: one check added** (`DEF-1 regression`). Without it the harness was green on the pre-fix
+   script (§2.2), so the required negative control proved nothing about DEF-1. The rest of the harness is unchanged;
+   all 14 earlier checks still pass with their assertions untouched.
+3. **`qa_tiles_static.js`: rebaselined and extended.** The old file compared `HEAD~1..HEAD`, which after the fix is
+   the pre-fix-vs-fix pair and would compare the wrong revision pair; it now takes `--fix <rev>` (default `HEAD`) and
+   compares against that commit's parent, and it adds four DEF-1 checks (wrapper list, container list, `shouldHideTile`
+   guard + prune usage, first-party allowlist) plus a `--script` switch so the checks can be run against a historical
+   copy. No assertion was weakened: the old checks are byte-for-byte the same tests with a new baseline.
+4. Scratch diagnostics `.verify/qa_scratch_p2.js` and `.verify/qa_scratch_cases.js` were used to characterise the P2
+   trigger and the new cases before they were written into the probe; they are not part of the evidence chain.
+
+### 4. Defects
+
+| ID | Severity | File:line | Problem | Evidence | Status |
+|---|---|---|---|---|---|
+| **DEF-1** | High (was) | `content/youtube.js` `TILE_WRAPPER_TAGS` / `shouldHideTile()` | Container tags in the wrapper list hid a search-results list or feed section that held one ad plus organic items | `node .verify/qa_tiles_section_probe.js` → **exit 0**, P1/P2 PASS; `node .verify/qa_tiles_dom.js --script .verify/prefix_youtube.js` → exit 1 | **CLOSED — verified fixed** |
+| **DEF-2** | Medium | `safeblock-extension.zip` → `content/youtube.js`, `manifest.json` | Zip still ships the pre-whole-tile script (`678242a5…`, 8713 bytes) and `manifest.json` version **0.1.0** | §2.6 (`zip matches source: False`, `python3` version read `0.1.0`) | **STILL OPEN** — `tkt_a4e5d20e` (Release Engineer) |
+| **DEF-3** | Low | `safeblock-main.bundle` → `refs/heads/main 331517e` | Bundle points at `331517e` and carries the same old script | §2.6 (`bundle matches source: False`) | **STILL OPEN** — same release ticket |
+| **DEF-4** | **Low** (browser-unverified) | `content/youtube.js:74-80` (`FIRST_PARTY_CONTENT_SELECTOR`), `:320-329`, `:334-342` | The "container holds first-party content" guard is an **allowlist of five renderers** (`ytd-video-renderer`, `ytd-rich-grid-media`, `ytd-compact-video-renderer`, `ytd-shelf-renderer`, `ytd-grid-video-renderer`). A container holding an ad plus a first-party renderer outside that list — a search **channel** result, playlist, radio/mix, reel shelf, etc. — still gets marked and hidden in full, i.e. the DEF-1 symptom with a different tag. | `node .verify/qa_tiles_section_probe.js` → `INFO N8 section marker=true channel result hidden_by=".safeblock-hidden-tile"`, `DEMONSTRATED N8 (DEF-4)` | **NEW — filed as `tkt_3a07a348-c810-4d2a-895e-64dbaa93dade`** (Developer, Low, non-blocking) |
+
+Not defects, recorded for the Release Engineer:
+
+* The `manifest.json` version bump to `0.1.1` is inside the fix commit `602c7e2` (it was an out-of-scope working-tree
+  change during the previous run, §7 of the addendum above, now committed).
+* `git status --short` is **clean** at `602c7e2`; the only tracked file QA changed in this run is `QA_REPORT.md`.
+
+### 5. Residual risks / not verified
+
+1. **Live browser: NOT VERIFIED.** There is no Chrome and no Firefox in this environment and no network access to
+   youtube.com. Every result above comes from a stub tree modelled on the renderer names in the code. Shadow DOM,
+   renamed tags, attribute-level selectors, the real DOM nesting of a promoted unit inside a results list, and the
+   timing of YouTube's own rendering are all untested. A Chrome + Firefox smoke test on the home feed, a watch page
+   and `youtube.com/results` is still required before release.
+2. **L-1 (Low, pre-existing):** the observer watches `#movie_player` when it exists, so a first-party item that
+   arrives later in a feed section does not itself schedule the pass that would prune the marker (§2.5, N7). The pass
+   still happens on SPA navigation/`popstate`/toggle, and pruning itself is proven (N5).
+3. **DEF-4 (Low):** the allowlist gap above; real impact depends on whether live YouTube places an ad in the same
+   `ytd-item-section-renderer`/`ytd-rich-section-renderer` as a non-listed renderer type.
+4. **N4 trade-off:** a single cell holding an ad *and* a first-party card loses the card with the ad. QA judges this
+   acceptable because `ytd-rich-item-renderer` is one grid cell = one card, but it is a judgement, not a measurement
+   of real markup.
+5. **Prompt-click policy** (`ytd-banner-promo-renderer`, `ytd-statement-banner-renderer`,
+   `ytd-brand-video-shelf-renderer`) is unchanged by this fix and remains a product trade-off.
+6. **Artifacts** DEF-2/DEF-3 are stale and were not rebuilt by QA.
+
+### 6. Acceptance criteria mapping
+
+1. Dated 2026-11-24 second addendum with one PASS/FAIL row per check and the exact command — **met** (§1, 25 rows;
+   the addendum above is the first one for today).
+2. Probe exits 0 and its rows show: item-section with ad + organic results not hidden and organics visible;
+   rich-section with ad + first-party shelf not hidden; ad inside both still hidden by its own selector; ad-only
+   single cell still hidden in full — **met** (§2.1: P1, P2, N1, N2, N3).
+3. `qa_tiles_dom.js` exits 0 on the current source and the negative control against the pre-change script exits 1 —
+   **met** (§2.2: 15 checks / exit 0 at `602c7e2`; exit 1 for `2a48baf` **and** for the older `678242a5`). Note the
+   harness gap that had to be closed for this to be true (§2.2, §3.2).
+4. `qa_tiles_static.js` exits 0; the diff review confirms the fix changes no product source except
+   `content/youtube.js`, that `TILE_CONTAINER_TAGS` still holds both container tags while the walk no longer marks a
+   container with first-party content, and that no new timers/polling, `eval`, remote fetch or `:has(` appeared —
+   **met** (§2.3, plus a teeth run showing the four DEF-1 checks fail on the pre-fix script).
+5. Gating rows re-run — **met** (§2.4: off at boot, toggle off strips style + every marker, toggle on restores).
+6. Final sha256 of `content/youtube.js` and `manifest.json` (version 0.1.1) recorded, DEF-2/DEF-3 stated as still
+   open with severity — **met** (§2.6, §7).
+7. Explicit verdict, new defects with severity, every quoted command actually run with its exit code, live-browser
+   gap stated as not verified — **met** (§1, §4, §5.1, §9).
+8. QA edited `QA_REPORT.md` only — **met** (§8).
+
+### 7. Hashes the Release Engineer must package
+
+Measured with `sha256sum` at `602c7e2` on 2026-11-24, working tree clean:
+
+```
+87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4  content/youtube.js   (16495 bytes)
+725ddacc318700e5b8c00c183917e647900cf6e72297e9027b82cfe2fb52df31  manifest.json        ("version": "0.1.1")
+```
+
+The rebuilt `safeblock-extension.zip` must contain `content/youtube.js` with sha256 `87f9f8b7…` and `manifest.json`
+with sha256 `725ddacc…` / `"version": "0.1.1"`, and the rebuilt `safeblock-main.bundle` must have `refs/heads/main`
+at `602c7e2` (or later). `python3 .verify/qa_tiles_artifacts.py` must then print `RESULT: MATCH`; it currently
+prints `RESULT: STALE` (§2.6).
+
+### 8. QA self-review
+
+* **Tracked files changed by QA:** `QA_REPORT.md` only (this addendum). `content/youtube.js`, `manifest.json`,
+  `README.md`, `RELEASE_REPORT.md`, `rules/*`, `popup/*`, `options/*`, `safeblock-extension.zip` and
+  `safeblock-main.bundle` were **not** touched — `git status --short` is clean apart from this report.
+* **QA-owned scratch changed:** `.verify/qa_tiles_section_probe.js` (rewritten, see §3.1),
+  `.verify/qa_tiles_dom.js` (one check added, §3.2), `.verify/qa_tiles_static.js` (rebaselined + four checks + two
+  switches, §3.3), plus gitignored captures `out_probe3.txt`, `out_dom_new3.txt`, `out_dom_prefix2.txt`,
+  `out_dom_old2.txt`, `out_static3.txt`, `out_static_prefix.txt`, `out_artifacts2.txt`, `out_reg2_*.txt`,
+  `prefix_youtube.js`. All are inside `.verify/`, which `.gitignore` excludes.
+* **Test weakening check:** no assertion from the previous addendum was removed or relaxed. The two changes that
+  could look like weakening are disclosed with the measurement that justifies them: P2's trigger (the old trigger
+  delivered 0 mutation records, so the old P2 was measuring a stale marker) and the static harness baseline (the old
+  `HEAD~1` is now the pre-fix script). The negative control gained a case instead of losing one.
+* **Honesty check:** every command in this addendum was executed in this run and its exit code is quoted as observed.
+  Nothing unrun is marked PASS; the browser smoke test is listed as *not verified*.
+
+### 9. Verdict
+
+* **DEF-1 fix (`content/youtube.js` @ `602c7e2`): PASS.** The reported shapes — a `ytd-item-section-renderer` holding
+  an ad plus organic results, and a `ytd-rich-section-renderer` holding an ad plus a first-party shelf — are no
+  longer hidden, the ad inside them is still hidden by its own rule, an ad-only `ytd-rich-item-renderer` cell is
+  still hidden in full, and the pass now prunes stale markers. `ytd-rich-grid-media` is out of the wrapper list, so
+  the blank-cell case is fixed too. Gating, timer/listener hygiene and the broad regressions are clean.
+* **One new defect: DEF-4 (Low, browser-unverified)** — the first-party guard is an allowlist; a container holding an
+  ad plus a non-listed renderer (e.g. a channel result) is still hidden whole. Filed as `tkt_3a07a348-c810-4d2a-895e-64dbaa93dade` for the
+  Developer. It does not block packaging.
+* **Packaged artifacts: DO NOT SHIP yet** — DEF-2 (Medium) and DEF-3 (Low) are still open: the zip ships the old
+  script and manifest 0.1.0. The Release Engineer can proceed as soon as the rebuild uses the hashes in §7.
+* **Not a ship gate, but required before release:** the manual Chrome + Firefox smoke test on the home feed, a watch
+  page and `youtube.com/results` (this environment cannot run it).
