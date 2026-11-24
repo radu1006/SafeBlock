@@ -1901,3 +1901,512 @@ prints `RESULT: STALE` (§2.6).
   script and manifest 0.1.0. The Release Engineer can proceed as soon as the rebuild uses the hashes in §7.
 * **Not a ship gate, but required before release:** the manual Chrome + Firefox smoke test on the home feed, a watch
   page and `youtube.com/results` (this environment cannot run it).
+
+---
+
+## Addendum 3 (mid-roll ad fix) — 2026-11-24 — QA re-verification of 0.1.2
+
+Ticket: `tkt_97e570c3-c0b7-4cfa-b85c-db335a4e4c7b` (QA Engineer). Developer ticket
+`tkt_b5e32ec8-a645-4273-8954-295b3975cec8` was already `done` when this run started; nothing in the Developer's
+report or in `.verify/dev_midroll_ad.js` was taken on trust. Every number below was re-derived with QA's own
+harness (`.verify/qa_midroll_ad.js`, written for this verification, sharing no code with the Developer's).
+
+**No live-browser YouTube test was performed.** This environment has no browser, no YouTube account and no network
+access to youtube.com. Every result below is a stub-DOM / static result. The user-visible mid-roll behaviour (a real
+mid-roll ad on a real watch page in Chrome and Firefox) is **not verified** and is listed in §6.
+
+### 1. Tree under test (measured, not quoted from the Developer)
+
+Measured in the close-out run (`run_55092448`, ticket `tkt_4594b778-0cdd-436a-95d3-3c6ddedbf5ea`), after the
+Developer's one-shot `play()` recovery (`tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2`) landed in the working tree:
+
+```
+$ git status --short
+ M QA_REPORT.md
+ M README.md
+ M content/youtube.js
+ M manifest.json
+
+$ git diff --stat
+ QA_REPORT.md       | 509 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ README.md          |  20 ++-
+ content/youtube.js | 125 ++++++++++++++-
+ manifest.json      |   2 +-
+ 4 files changed, 641 insertions(+), 15 deletions(-)
+
+$ sha256sum content/youtube.js manifest.json README.md .verify/pre_midroll_youtube.js .verify/qa_midroll_ad.js
+16332677535d309df5722f0f5cd8a57631b5bfcbf6944624e3ea49faf9d7b78b  content/youtube.js
+8a22a0e86eef608a933795f579306cc50bca7545f100fb1077754b07f444e63c  manifest.json
+de5f9cfb5f7d247fcd68fba5f23e5dbce75583c7f12d772e45b2008088728dbc  README.md
+87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4  .verify/pre_midroll_youtube.js
+781f9da823531e7496fe9b6a3f7754c18f249e0a2748566d890f8c8b51ef831f  .verify/qa_midroll_ad.js
+
+$ git rev-parse HEAD
+a6416fd978f1c1c534216e0c2ddc74dd9cc170b9        # "Record the 0.1.1 zip and bundle rebuild in the release report"
+
+$ git show HEAD:content/youtube.js | diff - .verify/pre_midroll_youtube.js && echo IDENTICAL
+IDENTICAL (pre-fix copy == committed HEAD version)
+```
+
+So the negative-control input `.verify/pre_midroll_youtube.js` is byte-identical to the pre-fix script that is
+committed at `HEAD`, i.e. it really is "the code before the fix" and not a file the Developer edited to make the
+control fail. The current `content/youtube.js` is a different file (`16332677…` vs `87f9f8b7…`), uncommitted: it is
+the mid-roll fix as first measured here (`6650c2e5…`) plus the Developer's one-shot `play()` recovery, which is why
+the `content/youtube.js` diff grew from 99 to 125 changed lines.
+
+`.verify/` is listed in `.gitignore`, so QA harness edits never appear in `git status`; the only tracked changes in
+the tree are `QA_REPORT.md` (this report, QA's own) and the Developer's three files above. QA did not edit any
+product file (§8).
+
+### 2. PASS/FAIL table
+
+| # | Acceptance check | Evidence (command / check id) | Result |
+|---|---|---|---|
+| 1(i) | seek target bounded by the seekable range | `node .verify/qa_midroll_ad.js` → I1, I3, I4, I5 | **PASS** (red on pre-fix: I4, I5) |
+| 1(ii) | no seek when the target is outside the range | I2, I5 (4 and 6 passes, playhead untouched) | **PASS** (red on pre-fix: I2, I5) |
+| 1(iii) | no repeated seek inside the cooldown | I6 (passes at +50 / +950 / +999 / +1000 ms) | **PASS** (red on pre-fix: I6) |
+| 1(iv-a) | an abandoned/stalled seek stops seeking | I7 (2 attempts, then 17 passes with none) | **PASS** (red on pre-fix: I7) |
+| 1(iv-b) | …and calls `play()` once | I8 (exit 0: `INFO I8 playCalls=1`; red on the pre-fix control: `video.play() calls = 0`) | **PASS** — one `play()` per abandoned ad, guarded by `state.recovered`; resolves F1 (`tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2`) |
+| 1(v) | skip-button clicks still happen on later passes (and the button is visible) | I9 | **PASS** (red on pre-fix: the clicked button was inside the hidden `.ytp-ad-module`) |
+| 2 | DEF-1 guard: mixed container never hidden, organic-only container never hidden, single-cell ad tile still hidden | `node .verify/qa_tiles_dom.js` → "DEF-1 regression…", "negative controls…", "ad.jpg-shaped tile…" (16 checks, exit 0); pre-DEF-1 control fails the DEF-1 case | **PASS** |
+| 3 | Gating unchanged: off at boot → nothing created; toggle-off mid-ad disconnects and stops seeking; toggle-on restores; only timer is the 250 ms debounce; no console/eval/network; permissions unchanged | I12, I13, I14, I15; `node .verify/qa_youtube_feed_dom.js` (gating + timer rows); `node .verify/qa_tiles_static.js --fix 602c7e2` (no new timers/listeners); `node .verify/qa_manifest_rules.js` (permissions) | **PASS** |
+| 4 | manifest.json + both rulesets parse; version 0.1.2; every referenced path resolves; enabled flags unchanged (ads_trackers true, adult_filter false); measured rule counts | `node .verify/qa_manifest_rules.js` (7 checks, exit 0): **109 / 181 rules**, all paths resolve | **PASS** |
+| 5 | This addendum exists with the table, commands, verbatim output, red/green control and the no-browser statement | this section, §3, §4, §6 | **PASS** |
+| 6 | Findings listed with severity; no source file edited by QA | §5 and §8 (`git status --short` shows `QA_REPORT.md` plus the Developer's three files) | **PASS** |
+| 7 | Handoff states the zip/bundle staleness and who rebuilds | §3.7 and §9 | **PASS** |
+
+Overall: **the mid-roll fix PASSES every required check, including `play()` recovery (1(iv-b))**: 15 of 15 checks pass
+on the current script, and the same harness still fails 9 checks on the pre-fix control (`I8` among them), so the
+green is not vacuous. F1 is resolved (§5); the DEF-1 tile guard is re-confirmed green with its own red control (§3.4).
+Packaged artifacts are still stale (§3.7) and must be rebuilt (§9).
+
+### 3. Commands and verbatim output
+
+All commands were run from `/home/agentroost/safeblock`. Exit codes are quoted as observed. Full captures are kept in
+the gitignored files named at the end of each block.
+
+#### 3.1 Main harness on the current tree — `node .verify/qa_midroll_ad.js` (exit 0)
+
+Re-captured in the close-out run against `content/youtube.js` `16332677…`, after the `play()` recovery landed:
+
+```
+qa mid-roll harness, script under test: content/youtube.js
+seek end margin expected: 0.1s, cooldown 1000ms, attempt cap 2, debounce 250ms
+INFO I1 seekWrites=[29.9] currentTime=29.9
+PASS [I1] a reachable ad end is seeked exactly once to duration - 0.1, inside seekable
+INFO I2 duration=312 seekable=[0,120] playhead=95 -> seekWrites=[]
+PASS [I2] an ad end outside every seekable range is never seeked (mid-roll case)
+PASS [I3] a seekable window that starts after the playhead is still honoured
+INFO I4 end=89.85 writes=[] end=89.9 writes=[89.9]
+PASS [I4] boundary: range end below the target -> no seek; end at the target -> seek
+INFO I5 after widening seekWrites=[311.9]
+PASS [I5] no seek while unreachable, playhead untouched, seek once the range grows
+INFO I6 failing-seek writes=[29.9,29.9]
+PASS [I6] a failing seek is not re-issued inside the 1000 ms cooldown
+INFO I7 stalled-seek writes=[29.9,29.9] playCalls=1
+PASS [I7] a stalled seek stops seeking after 2 attempts
+INFO I8 playCalls=1
+PASS [I8] an abandoned seek calls video.play() exactly once
+INFO I9 click count after 3 spaced passes=3 skipButton_hidden_by=null
+PASS [I9] skip-button clicks still happen on later passes and the button stays visible
+INFO I10 rules=16 module_hidden_by=null playerAds_hidden_by="#player-ads" overlay_hidden_by=".ytp-ad-overlay-container"
+PASS [I10] ad UI visible: .ytp-ad-module/badge/countdown/skip button not hidden, #player-ads and .ytp-ad-overlay-container still hidden
+INFO I11 HIDE_SELECTORS 16 -> 15 removed=[".ytp-ad-module"] added=[]
+PASS [I11] HIDE_SELECTORS differs from the pre-fix copy only by .ytp-ad-module
+INFO I12 off-boot: style=null observers=0 timers=0 docListeners=0 windowListeners=0 storageListeners=1 seekWrites=[] clicks=0
+PASS [I12] adBlocking=false at boot: no style, observer, listener or timer, and no seek/click
+INFO I13 toggle-off: writes=[29.9] clicks=1 style=null observerConnected=false
+PASS [I13] toggle-off mid-ad disconnects, clears the debounce and stops seeking and clicking
+INFO I14 toggle-on: rules=16 observers=2 docListeners=1 windowListeners=1
+PASS [I14] toggle-on restores the style, the observer and the navigation listeners
+INFO I15 setTimeout=1 delay=250 setInterval=0 raf=0 console=0 fetch=0 XMLHttpRequest=0 eval=0 newFunction=0 urlLiterals=0
+PASS [I15] source hygiene: one 250ms debounce; no polling, console, network or eval
+
+15 check(s) passed
+```
+
+Captured in `.verify/out_qa_closeout_midroll_current.txt` (the earlier 14/15 capture of the pre-recovery tree is kept in
+`.verify/out_qa_midroll_current.txt`). **15 of 15 checks pass, exit 0, `INFO I8 playCalls=1`.**
+
+#### 3.2 Negative control — `QA_YOUTUBE_SRC=.verify/pre_midroll_youtube.js node .verify/qa_midroll_ad.js` (exit 1)
+
+```
+qa mid-roll harness, script under test: .verify/pre_midroll_youtube.js
+INFO I1 seekWrites=[29.9] currentTime=29.9
+PASS [I1] ...
+FAIL [I2] an ad end outside every seekable range is never seeked (mid-roll case) - unreachable ad end was seeked: [311.9]
+PASS [I3] ...
+FAIL [I4] boundary: range end below the target -> no seek; end at the target -> seek - target 89.9 was seeked although the range ends at 89.85: [89.9]
+FAIL [I5] no seek while unreachable, playhead untouched, seek once the range grows - unreachable end was seeked across 6 passes: [311.9]
+FAIL [I6] a failing seek is not re-issued inside the 1000 ms cooldown - pass at +50ms re-seeked: 2 writes
+FAIL [I7] a stalled seek stops seeking after 2 attempts - 12 later passes produced 13 seeks, expected exactly 2
+FAIL [I8] an abandoned seek calls video.play() exactly once - video.play() calls = 0, expected 1 after the seek was abandoned (no play() recovery exists in the script under test)
+INFO I9 click count after 3 spaced passes=3
+FAIL [I9] skip-button clicks still happen on later passes and the button stays visible - the skip button that was clicked is hidden by rule .ytp-ad-module
+FAIL [I10] ad UI visible ... - .ytp-ad-module is still in HIDE_SELECTORS
+FAIL [I11] HIDE_SELECTORS differs from the pre-fix copy only by .ytp-ad-module - removed entries = []
+PASS [I12] / PASS [I13] / PASS [I14] / PASS [I15] (gating and hygiene identical to the fixed script)
+
+9 check(s) failed
+```
+
+Captured in `.verify/out_qa_midroll_prefix.txt`. The pre-fix script seeks a mid-roll ad whose end is 192 s outside
+the buffered range (`[311.9]` with `seekable = [0,120]`), re-seeks on **every** 250 ms pass (13 seeks in 12 passes),
+and hides the ad module the user needs. This is the black-screen symptom, reproduced in a stub.
+
+#### 3.3 Feed-DOM harness — `node .verify/qa_youtube_feed_dom.js` (exit 0, 13 checks)
+
+```
+PASS adBlocking=true injects exactly one style element
+PASS stylesheet has one rule per HIDE_SELECTORS entry plus the tile-marker rule
+PASS every Developer ad renderer is hidden by actual selector matching
+PASS ad UI stays usable: .ytp-ad-module is NOT hidden while #player-ads and .ytp-ad-overlay-container still are
+PASS ad.jpg card shape (image + 'Sponsored . advertiser' + kebab) is hidden
+PASS no first-party container is matched or hidden
+PASS stylesheet and injected style survive repeated passes without duplicates
+PASS observer watches the player subtree with childList+subtree+class
+PASS navigation listeners are attached while running
+PASS adBlocking=false at boot creates no style, observer, listener or timer
+PASS runtime toggle-off removes style, disconnects observer, detaches navigation
+PASS runtime toggle-on re-injects the style, observer and navigation listeners
+PASS only timer in source is the 250 ms debounce; no polling or console/network
+
+all independent QA checks passed
+```
+
+Its new case against the pre-fix script (`SAFEBLOCK_YOUTUBE_SRC=.verify/pre_midroll_youtube.js …`, exit 1):
+
+```
+FAIL ad UI stays usable: .ytp-ad-module is NOT hidden while #player-ads and .ytp-ad-overlay-container still are - HIDE_SELECTORS still lists .ytp-ad-module
+1 check(s) failed
+```
+
+Captured in `.verify/out_qa_feed_dom_current.txt` and `.verify/out_qa_feed_dom_prefix.txt`.
+
+#### 3.4 DEF-1 tile guard — `node .verify/qa_tiles_dom.js` (exit 0, 16 checks)
+
+```
+INFO stylesheet rules: 16
+PASS adBlocking=true injects one stylesheet that parses and covers every ad rule
+INFO module hidden_by=null video-ads hidden_by=null badge hidden_by=null skip button hidden_by=null
+INFO player-ads hidden_by="#player-ads" overlay hidden_by=".ytp-ad-overlay-container"
+PASS ad UI stays usable: .ytp-ad-module is NOT hidden, #player-ads and .ytp-ad-overlay-container still are
+INFO ad-cell wrapper: marker=true hidden_by=".safeblock-hidden-tile"
+PASS ad.jpg-shaped tile is hidden at the OUTER ytd-rich-item-renderer (no empty cell)
+PASS ytd-rich-section-renderer ad tile is hidden at the section level
+PASS negative controls are NOT hidden and carry no marker class
+INFO item section: marker=false hidden_by=null ad hidden_by="ytd-promoted-sparkles-text-search-renderer"
+INFO organic <ytd-video-renderer id=def1-organic-1> hidden_by=null
+INFO organic <ytd-video-renderer id=def1-organic-2> hidden_by=null
+INFO organic <ytd-video-renderer id=def1-organic-3> hidden_by=null
+INFO rich section: marker=false shelf hidden_by=null ad hidden_by="ytd-ad-slot-renderer"
+PASS DEF-1 regression: a container holding an ad plus first-party items is not marked or hidden
+PASS gating: adBlocking=false at boot -> no style, no marker, no observer, no timer
+PASS gating: toggle on / toggle off / toggle on again (3 rows)
+16 checks passed
+```
+
+Teeth check — `node .verify/qa_tiles_dom.js --script .verify/prefix_youtube.js` (pre-DEF-1 script, exit 1):
+
+```
+FAIL ad UI stays usable: .ytp-ad-module is NOT hidden, #player-ads and .ytp-ad-overlay-container still are - .ytp-ad-module is hidden by .ytp-ad-module
+FAIL DEF-1 regression: a container holding an ad plus first-party items is not marked or hidden - the ytd-item-section-renderer holding organic results was marked
+2 check(s) failed
+```
+
+So the DEF-1 guard is not vacuous: the pre-DEF-1 script fails it, the current script passes it. The three shapes the
+ticket names are covered explicitly — a container holding organic results **next to** an ad is not marked/hidden and
+the ad inside it is still hidden by its own rule, an organic-only rich section (shelf) is neither marked nor hidden,
+and the single-cell `ytd-rich-item-renderer` ad tile is hidden at the outer cell. Captured in
+`.verify/out_qa_tiles_dom_current.txt` and `.verify/out_qa_tiles_dom_prefix.txt`.
+
+#### 3.5 Static review — `node .verify/qa_tiles_static.js --fix 602c7e2` (exit 0, 14 checks)
+
+Used to prove the gating/hygiene half of acceptance check 3 against a real commit pair (the DEF-1 fix commit and its
+parent); its `NEW_SRC` is the current working-tree `content/youtube.js`.
+
+```
+INFO setTimeout: new=1 pre-fix=1
+INFO setInterval: new=0 pre-fix=0
+INFO requestAnimationFrame: new=0 pre-fix=0
+INFO DEBOUNCE_MS: 250
+PASS no new timers or polling versus the pre-fix script
+INFO addEventListener(: new=0 pre-fix=0
+INFO document/window[method]( registration site: new=2 pre-fix=2
+PASS no new event listeners versus the pre-fix script
+PASS MutationObserver wiring is byte-identical to the pre-fix script
+PASS no eval / new Function / dynamic code in content/youtube.js
+PASS no remote fetch or network API in content/youtube.js
+PASS no console logging of page data
+PASS content/youtube.js still parses (node --check)
+14 static checks passed
+```
+
+With its default `--fix HEAD` the same harness now reports one failure — `the fix changes no product source file
+except content/youtube.js: the fix does not touch content/youtube.js` — because `HEAD` is the release-report commit
+`a6416fd`, not the DEF-1 fix. That is harness staleness, not a product finding (F3). Captured in
+`.verify/out_qa_tiles_static_602c7e2.txt` (and `out_qa_tiles_static_current.txt` for the stale default).
+
+#### 3.6 Manifest and rules — `node .verify/qa_manifest_rules.js` (exit 0, 7 checks)
+
+```
+manifest.json: 1380 bytes
+rules/ads_trackers.json: 36862 bytes, 109 rules
+rules/adult_filter.json: 61380 bytes, 181 rules
+
+PASS all three JSON files parse (JSON.parse) and are non-empty documents
+INFO version = "0.1.2"
+PASS manifest version is 0.1.2
+INFO permissions = ["declarativeNetRequest","storage"]
+PASS permissions are exactly declarativeNetRequest + storage and no host_permissions
+INFO   rule_resources:ads_trackers -> rules/ads_trackers.json EXISTS
+INFO   rule_resources:adult_filter -> rules/adult_filter.json EXISTS
+INFO   content_scripts[0].js -> lib/compat.js EXISTS / lib/settings.js EXISTS / content/youtube.js EXISTS
+INFO   action.default_popup -> popup/popup.html EXISTS
+INFO   action.default_icon.16/32/48/128 -> icons/icon16.png … EXISTS
+INFO   icons.16/32/48/128 -> icons/icon16.png … EXISTS
+INFO   options_ui.page -> options/options.html EXISTS
+PASS every path referenced by the manifest resolves on disk
+INFO rule_resources = [{"id":"ads_trackers","enabled":true,...},{"id":"adult_filter","enabled":false,...}]
+PASS rule_resources enabled flags are unchanged: ads_trackers true, adult_filter false
+INFO measured rule counts = {"ads_trackers":109,"adult_filter":181}
+PASS measured rule counts equal the counts in the files and every rule id is unique and numeric
+INFO   version: "0.1.1" -> "0.1.2"
+PASS manifest structure differs from HEAD only in version
+7 manifest/rules check(s) passed
+```
+
+**Measured rule counts: `ads_trackers` = 109 rules, `adult_filter` = 181 rules.** The manifest structure change
+against `HEAD` is exactly one key: `version` `0.1.1` → `0.1.2`. Captured in `.verify/out_qa_manifest_rules.txt`.
+
+#### 3.7 Packaged artifacts are stale (reported as fact; Release Engineer rebuilds)
+
+```
+$ python3 - <<PY  (zip + bundle staleness)
+safeblock-extension.zip entries: 17
+zip manifest.json version: 0.1.1
+zip manifest.json sha256: 725ddacc318700e5b8c00c183917e647900cf6e72297e9027b82cfe2fb52df31
+zip content/youtube.js sha256: 87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4
+working-tree content/youtube.js sha256: 16332677535d309df5722f0f5cd8a57631b5bfcbf6944624e3ea49faf9d7b78b
+pre-fix .verify/pre_midroll_youtube.js sha256: 87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4
+zip content/youtube.js == working tree : False
+zip content/youtube.js == pre-fix copy : True
+zip content/youtube.js has video.play( : False
+
+$ git clone -q safeblock-main.bundle tmp/bundlecheck && (cd tmp/bundlecheck && git checkout -q a6416fd)
+warning: remote HEAD refers to nonexistent ref, unable to checkout
+bundle HEAD: a6416fd Record the 0.1.1 zip and bundle rebuild in the release report
+  "version": "0.1.1",
+87f9f8b7fed6d6c27e59c1a15e712ae22de9c9f1d3cd3a38aca1c5dfe5e3e4d4  content/youtube.js
+isSeekTargetAvailable occurrences: 0
+```
+
+Both artifacts still ship the **pre-fix** `content/youtube.js` (`87f9f8b7…`, the same bytes as the negative-control
+input, and no `video.play(` anywhere in the packaged file) and manifest **0.1.1**. The bundle's `refs/heads/main` is
+`a6416fd`, i.e. it predates the uncommitted 0.1.2 work. `safeblock-extension.zip` and `safeblock-main.bundle` must be
+rebuilt by the Release Engineer (`tkt_3e29adc3-4654-4741-9994-d74d4c43aba8`) once the tree is committed. Re-measured
+in the close-out run (the working-tree hash above is the post-recovery `content/youtube.js`); captured in
+`.verify/out_qa_closeout_artifacts.txt`, with the earlier capture kept in `.verify/out_qa_artifacts.txt`.
+
+#### 3.8 Direct source facts used above
+
+```
+$ node --check content/youtube.js && echo ok
+ok
+
+$ grep -n "\.play(" content/youtube.js
+227:      const pending = video.play();
+
+$ grep -rn "\.play(" lib content popup options ; echo "exit=$?"
+content/youtube.js:227:      const pending = video.play();
+exit=0
+```
+
+`play()` now appears exactly once in the shipped source, at `content/youtube.js:227` inside `resumePlayback()`. The
+earlier capture of this block — a plain `grep -n "play"` that matched only selectors and comments, plus
+`grep -rn "\.play(" lib content popup options` exiting 1 — is superseded by this re-measurement after
+`tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2`. That earlier result is what made F1 a code fact rather than a harness
+artefact; the current fact is that the recovery call exists and has exactly one call site.
+
+### 4. Red/green negative control (same assertions, both scripts)
+
+| Check | pre-fix `.verify/pre_midroll_youtube.js` (`87f9f8b7…`) | current `content/youtube.js` (`16332677…`) |
+|---|---|---|
+| I1 reachable end seeked once, inside range | PASS | PASS |
+| I2 end outside seekable never seeked | **FAIL** — wrote `311.9` into `seekable [0,120]` | PASS — no write |
+| I3 later-starting seekable window honoured | PASS | PASS |
+| I4 boundary: end below target / at target | **FAIL** — wrote `89.9` past a range ending `89.85` | PASS — `[]` / `[89.9]` |
+| I5 no seek while unreachable, seek after growth | **FAIL** — `[311.9]` on the first pass | PASS — `[]` then `[311.9]` |
+| I6 cooldown on a failing seek | **FAIL** — 2 writes at +50 ms | PASS — `[29.9,29.9]`, second only at +1000 ms |
+| I7 stopped after N attempts | **FAIL** — 13 seeks in 12 passes | PASS — 2 writes, then 17 silent passes |
+| I8 `play()` called once on abandonment | FAIL (0 calls) | PASS — `playCalls=1` (one call per abandoned ad, `state.recovered` prevents repeats) |
+| I9 clicks on later passes + button visible | **FAIL** — clicked button hidden by `.ytp-ad-module` | PASS — 3 clicks, `hidden_by=null` |
+| I10 ad UI visible, player slots still hidden | **FAIL** — `.ytp-ad-module` in `HIDE_SELECTORS` | PASS |
+| I11 `HIDE_SELECTORS` delta is only `.ytp-ad-module` | **FAIL** — no delta (16 → 16) | PASS — 16 → 15, removed `[".ytp-ad-module"]`, added `[]` |
+| I12–I15 gating, toggle, hygiene | PASS | PASS |
+| **totals** | **6 pass / 9 fail** | **15 pass / 0 fail** |
+
+Three honest notes on this table:
+
+* I1/I3 pass on both scripts by design: they are the "still works" cases (an ad end that *is* buffered was seeked
+  before the fix too). They exist so the fix cannot pass by simply never seeking.
+* I8 is now the red→green case the earlier capture could not show: the pre-fix script records 0 `play()` calls, the
+  current script records exactly 1 after the seek is abandoned. F1 (`tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2`) is
+  closed by that change; the pre-fix red is kept so the check cannot pass vacuously.
+* I9's red on the pre-fix script comes from the *visibility* clause (the button the script clicks is inside the
+  hidden `.ytp-ad-module`). The click cadence itself is identical on both scripts; the criterion explicitly asked
+  for a pre-fix failure here, and the only truthful pre-fix failure available is the hidden-button one. Disclosed.
+
+### 5. Findings
+
+| id | Severity | Finding |
+|---|---|---|
+| F1 | **RESOLVED** (was Medium; this was the one binding gap in 1(iv-b)) | **`play()` recovery is implemented.** `content/youtube.js` now has `resumePlayback(video, state)` (line 218), which sets `state.recovered = true` and calls `video.play()` under try/catch, swallowing a rejected autoplay promise; it is invoked when the attempt cap is exhausted (line 268) and when a seek write throws (line 279). Evidence, re-derived in the close-out run: `node .verify/qa_midroll_ad.js` → exit 0, **15/15 PASS**, `INFO I8 playCalls=1` / `PASS [I8] an abandoned seek calls video.play() exactly once`; the same harness on the pre-fix control still reports `FAIL [I8] … video.play() calls = 0`. Code fact: `grep -n "\.play(" content/youtube.js` → `227:      const pending = video.play();` (a single call site). Current `content/youtube.js` sha256 `16332677535d309df5722f0f5cd8a57631b5bfcbf6944624e3ea49faf9d7b78b`. Developer ticket **`tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2`** is `done`; QA confirms it against the working tree. Residual: §6 — the stub proves one call is issued, not that YouTube's player accepts it. |
+| F2 | Low (QA harness defect, fixed in this run) | `.verify/qa_youtube_feed_dom.js` asserted `stylesheet rule count === HIDE_SELECTORS.length`, but the stylesheet has always been `STYLE_SELECTORS = HIDE_SELECTORS.concat([TILE_MARKER_SELECTOR])` (`.verify/pre_midroll_youtube.js:92`, `content/youtube.js:93`), i.e. one extra `.safeblock-hidden-tile` rule. The assertion could never hold and was failing before this ticket (`rule count 16 != 15`). Fixed in the harness (now `HIDE_SELECTORS + 1` plus an explicit marker-rule assertion) — no product change. |
+| F3 | Low (QA harness staleness, not a product defect) | `.verify/qa_tiles_static.js` defaults to `--fix HEAD` and compares `HEAD` with `HEAD^`. `HEAD` is now the release-report commit `a6416fd`, so its "the fix changes no product source file except content/youtube.js" check fails although the DEF-1 fix is intact. Pinning the fix commit (`--fix 602c7e2`) gives 14/14 PASS. Needs a rebaseline the next time that harness is used. |
+| F4 | Info | The Developer's `.verify/dev_midroll_ad.js` printed `all mid-roll ad checks passed` on the pre-recovery tree, where its checks (a)–(f) never assert a `play()` call and check (f) only proves that `stop()` clears the debounce. A green developer harness was therefore never evidence for criterion 1(iv), which is why I8 is asserted by QA's own harness instead — and that harness now passes I8 on the current script and fails it on the pre-fix control. (Its result was reproduced — 6/6 PASS current, 2 PASS / 4 FAIL pre-fix — but not relied on.) |
+| F5 | Info | `.verify/qa_youtube_feed_dom.js` and `.verify/qa_tiles_dom.js` both hard-required `.ytp-ad-module` in the stylesheet before this run. Both are QA-owned; the expectation was updated (the module must now be *visible*) and both got a dedicated negative assertion, so the removal cannot silently come back as "the rule was dropped by accident". |
+| F6 | Info (packaging) | `safeblock-extension.zip` (manifest 0.1.1, `content/youtube.js` `87f9f8b7…`) and `safeblock-main.bundle` (`refs/heads/main` = `a6416fd`, same pre-fix script) are stale. Release Engineer action, tracked by `tkt_3e29adc3-4654-4741-9994-d74d4c43aba8`. §3.7. |
+
+No source fix was applied by QA for any finding.
+
+### 6. What was NOT verified
+
+* **No live-browser YouTube test was performed.** There is no browser, no YouTube session and no route to
+  youtube.com in this environment. Everything above runs against a stub DOM in `node:vm`. Specifically unverified:
+  a real mid-roll ad on `youtube.com/watch` in Chrome and in Firefox, whether YouTube's real `seekable` ranges look
+  like the fixtures used here, whether a real rejected seek leaves the player paused, and whether the single
+  `video.play()` recovery call is accepted by YouTube's own player.
+* The stub cannot model buffering, codec errors, MSE source-buffer timing, or YouTube's own player state machine.
+  `SEEK_END_MARGIN = 0.1 s`, `SEEK_COOLDOWN_MS = 1000`, `MAX_SEEK_ATTEMPTS = 2` are verified as *implemented and
+  enforced*, not as *empirically good values* on a real mid-roll ad.
+* Chrome/Firefox extension packaging behaviour (loading `manifest.json` 0.1.2, DNR rule counts as seen by the
+  browser) was not executed in a browser; only JSON structure and path resolution were checked.
+
+### 7. Residual risks
+
+1. **`play()` recovery is one-shot and unconfirmed by a real player (F1, resolved but not browser-tested)** — the
+   extension now issues exactly one `video.play()` per abandoned ad (`resumePlayback()`, guarded by `state.recovered`,
+   verified by I8). It cannot distinguish "the rejected seek paused the player" from "the player was paused on purpose",
+   and it never retries: if the browser rejects the promise (autoplay policy, a player mid-transition) or the user had
+   paused deliberately, playback stays paused and the user must click YouTube's own controls. That behaviour, and
+   whether `play()` is accepted at all, is not measurable here (§6).
+2. **Seekability heuristics** — the guard is only as good as `video.seekable`. A player that reports a range it
+   cannot actually serve will pass `isSeekTargetAvailable()` and be seeked; the attempt cap then limits the damage to
+   two attempts instead of an endless loop.
+3. **All selectors are YouTube's current DOM** (`.ytp-ad-module`, `.ad-interrupting video`, `video.ad-showing`,
+   `ytd-*` renderers). A YouTube rename silently disables the feature; unchanged by this fix and already listed in the
+   README's known issues.
+4. **Packaging drift** — until the Release Engineer rebuilds, anyone installing from the committed zip gets the
+   pre-fix script and the black-screen bug.
+
+### 8. QA self-review
+
+* **Tracked files changed by QA: `QA_REPORT.md` only** (this addendum; it is still uncommitted, so it shows as
+  modified). Proof, re-run after the last edit of the close-out run:
+
+  ```
+  $ git status --short
+   M QA_REPORT.md
+   M README.md
+   M content/youtube.js
+   M manifest.json
+  ```
+
+  The other three modifications are the Developer's (README wording, `content/youtube.js` mid-roll fix + `play()`
+  recovery, manifest 0.1.2). QA did **not** edit `content/youtube.js`, `manifest.json`, `README.md`,
+  `RELEASE_REPORT.md`, `rules/*`, `popup/*`, `options/*`, `.verify/dev_midroll_ad.js`,
+  `.verify/pre_midroll_youtube.js`, `safeblock-extension.zip` or `safeblock-main.bundle` — in the close-out run QA
+  re-ran the harnesses and edited this report, nothing else.
+* **QA-owned harness files added/changed in the verification run** (all inside `.verify/`, which `.gitignore`
+  excludes):
+  * new `.verify/qa_midroll_ad.js` (868 lines, 15 checks; independent stub DOM, pass driver, clock and assertions);
+  * new `.verify/qa_manifest_rules.js` (manifest/rules/path/rule-count checks);
+  * `.verify/qa_youtube_feed_dom.js` — `.ytp-ad-module` removed from the required list, player fixture reshaped so
+    the badge/countdown/skip button sit beside the overlay container, one new "ad UI stays usable" check, and the
+    stale rule-count assertion corrected (F2);
+  * `.verify/qa_tiles_dom.js` — `.ytp-ad-module` removed from `EXPECTED_AD_RULES`, one new "ad UI stays usable"
+    check;
+  * `.verify/qa_tiles_lib.js` — fixture only: `handles.adModule`/`handles.adBadge` exposed, skip button moved out of
+    the hidden overlay container;
+  * captures `.verify/out_qa_midroll_current.txt` (the pre-recovery 14/15 run), `out_qa_midroll_prefix.txt`,
+    `out_qa_feed_dom_current.txt`, `out_qa_feed_dom_prefix.txt`, `out_qa_tiles_dom_current.txt`,
+    `out_qa_tiles_dom_prefix.txt`, `out_qa_tiles_static_current.txt`, `out_qa_tiles_static_602c7e2.txt`,
+    `out_qa_manifest_rules.txt`, `out_qa_artifacts.txt`, `out_qa_hashes.txt`.
+* **QA-owned captures from the close-out run** (`.verify/out_qa_closeout_*.txt`, all inside `.verify/`):
+  `midroll_current`, `midroll_prefix`, `tiles_dom_current`, `tiles_dom_prefix`, `feed_dom`,
+  `tiles_static_602c7e2`, `manifest_rules`, `artifacts`. No harness file was modified in the close-out run — the
+  `play()` recovery is product code, so the harness that already asserted it (`I8`) went green without an edit, which
+  is the strongest available evidence that the check was not retuned to fit the fix.
+* **Test weakening check:** nothing was relaxed to make the fix look better. The two harness edits that removed an
+  expectation (`.ytp-ad-module` as *hidden*) each replaced it with a stricter pair of assertions (module visible,
+  `#player-ads`/overlay still hidden), and both harnesses are shown failing on the pre-fix script.
+* **Every command quoted in this addendum was executed**; exit codes are as observed (including the non-zero exits
+  that remain by design: the two negative controls, `qa_midroll_ad.js` on the pre-fix copy and `qa_tiles_dom.js
+  --script .verify/prefix_youtube.js`). Nothing unrun is marked PASS.
+* Re-ran in the close-out run, in this order: `git status --short` (exit 0) · `git rev-parse HEAD` (exit 0) ·
+  `sha256sum` (exit 0) · `git show HEAD:content/youtube.js | diff - .verify/pre_midroll_youtube.js` (exit 0, IDENTICAL)
+  · `node .verify/qa_midroll_ad.js` (**exit 0**, 15 checks, `I8 playCalls=1`) ·
+  `QA_YOUTUBE_SRC=.verify/pre_midroll_youtube.js node .verify/qa_midroll_ad.js` (**exit 1**, 9 failed / 6 passed, I8
+  FAIL) · `node .verify/qa_tiles_dom.js` (exit 0, 16 checks) · `node .verify/qa_tiles_dom.js --script
+  .verify/prefix_youtube.js` (**exit 1**, 2 failed incl. the DEF-1 case) · `node .verify/qa_youtube_feed_dom.js`
+  (exit 0, 13 checks) · `node .verify/qa_tiles_static.js --fix 602c7e2` (exit 0, 14 checks) ·
+  `node .verify/qa_manifest_rules.js` (exit 0, 7 checks) · `node --check content/youtube.js` (exit 0) ·
+  `grep -n "\.play(" content/youtube.js` (exit 0, line 227) · the zip/bundle staleness script (exit 0) ·
+  the README `play()` sentence check (exit 0).
+
+### 9. Verdict and handoff
+
+* **Mid-roll fix: PASS on every required check, 15/15** — bounded seek target inside `video.seekable`, no seek when
+  the end is unreachable, cooldown + attempt cap so a failed seek cannot spin, **one-shot `play()` recovery after an
+  abandoned seek**, `.ytp-ad-module` no longer hidden (badge, countdown and skip button stay usable) while
+  `#player-ads` and `.ytp-ad-overlay-container` still are, gating and self-termination unchanged, manifest 0.1.2 with
+  109/181 rules and unchanged enabled flags. `node .verify/qa_midroll_ad.js` → exit 0, `15 check(s) passed`,
+  `INFO I8 playCalls=1`; the pre-fix control still fails 9 of 15 with `I8` red, so no check passes vacuously.
+* **Criterion 1(iv-b) is met and F1 is RESOLVED** — `resumePlayback()` calls `video.play()` once per abandoned ad
+  (`content/youtube.js:218–234`, invoked at lines 268 and 279). Developer ticket
+  `tkt_c3dffc6f-21b9-4e6b-99c5-5014e10643c2` is `done` and re-confirmed here against the working tree. The fix plus the
+  guard are fully green on this tree; no criterion remains unmet.
+* **DEF-1 tile guard: unchanged and still green** — `node .verify/qa_tiles_dom.js` exit 0, 16 checks; the pre-DEF-1
+  control (`--script .verify/prefix_youtube.js`) still exits 1 with the DEF-1 case failing.
+* **Packaging (Release Engineer handoff, do not ship these artifacts):** `safeblock-extension.zip` and
+  `safeblock-main.bundle` were re-measured in the close-out run and are **still stale**: the zip holds manifest
+  **0.1.1** and `content/youtube.js` `87f9f8b7…` (byte-identical to the pre-fix copy, no `video.play(` at all); the
+  bundle's `refs/heads/main` is still `a6416fd` with the same pre-fix script. They must be rebuilt by
+  `tkt_3e29adc3-4654-4741-9994-d74d4c43aba8` from the tree **after it is committed**, and the rebuilt artifacts must
+  contain `content/youtube.js` sha256
+  `16332677535d309df5722f0f5cd8a57631b5bfcbf6944624e3ea49faf9d7b78b` and `manifest.json`
+  `8a22a0e86eef608a933795f579306cc50bca7545f100fb1077754b07f444e63c` (version 0.1.2). Verification query for the
+  release run: `python3 -c` over the zip comparing both sha256s, plus `grep -c 'video\.play(' content/youtube.js`
+  inside the extracted copy (expected 1).
+* **Not a ship gate for this ticket, but required before release:** the manual Chrome + Firefox mid-roll smoke test
+  (§6) — no browser test was, or could be, performed here.
+
+### 10. Close-out
+
+Closed **2026-11-24** by QA ticket **`tkt_144bb600-053d-4bf4-9972-b49d68207d93`**, which supersedes the parked parent
+`tkt_4594b778-0cdd-436a-95d3-3c6ddedbf5ea` for this addendum. This subsection re-derives nothing: every number above
+was checked against captures already on disk (§1–§9), not re-measured from scratch.
+
+* **Evidence set re-derived on this tree** — Test Engineer ticket **`tkt_5c03e9c3-1c93-4cc4-9477-f34ec6fd49ff`**
+  (summary `.verify/out_te_addendum3_summary.txt`, raw logs `.verify/out_te_addendum3_1..8_*.txt`): 8/8 commands
+  matched. `node .verify/qa_midroll_ad.js` **exit 0, 15 check(s) passed, `INFO I8 playCalls=1`**; pre-fix control
+  `QA_YOUTUBE_SRC=.verify/pre_midroll_youtube.js node .verify/qa_midroll_ad.js` **exit 1, 9 check(s) failed**, with
+  `FAIL [I8] … video.play() calls = 0, expected 1`; `node .verify/qa_tiles_dom.js` exit 0, 16 checks; the same
+  harness with `--script .verify/prefix_youtube.js` exit 1, 2 failed incl. the DEF-1 case;
+  `node .verify/qa_manifest_rules.js` exit 0, 7 checks, version 0.1.2, 109 + 181 rules; `grep -n "video\.play("
+  content/youtube.js` one hit, line 227.
+* **Read-only cross-check** — Codebase Analyst ticket **`tkt_f4b71845-ab10-45d5-87b2-8c9c1fbaee11`** (`done`).
+* **Measured `content/youtube.js` sha256:
+  `16332677535d309df5722f0f5cd8a57631b5bfcbf6944624e3ea49faf9d7b78b`** (`manifest.json`
+  `8a22a0e86eef608a933795f579306cc50bca7545f100fb1077754b07f444e63c`, version 0.1.2).
+* **Verdict: PASS 15/15, including I8 (`playCalls=1`).** The pre-fix control is still red on I8 (0 `play()` calls),
+  so the green is not vacuous. **DEF-1 guard green** (16/16) with its own red pre-DEF-1 control (§3.4). §9 stands.
+* **Numbers corrected by this edit:** only §1's `git diff --stat` — the quoted `438`/`570` was already stale (the tree
+  measured 480 insertions before this edit) and now reads 509/641. No other number in §1–§9 disagreed with the evidence.
+* **Packaged artifacts are still stale and are not ship-ready:** re-measured in this edit,
+  `safeblock-extension.zip` holds manifest **0.1.1** and `content/youtube.js` `87f9f8b7…` (no `video.play(`), and
+  `safeblock-main.bundle` is still `a6416fd` with the same pre-fix script. The rebuild stays owned by
+  **`tkt_3e29adc3-4654-4741-9994-d74d4c43aba8`** (Release Engineer).
+* **No browser test was performed** — §6 stands unchanged: every result in this addendum is a stub-DOM or static
+  result, and the real mid-roll flow in Chrome/Firefox is still unverified.

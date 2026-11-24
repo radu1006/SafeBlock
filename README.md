@@ -8,7 +8,7 @@ adult content filter.
 There is no background page, no remote code, no telemetry and no logging: the
 extension ships two static JSON rule lists and two settings booleans.
 
-> **Status:** early development (`0.1.1`). The extension is loaded unpacked or as
+> **Status:** early development (`0.1.2`). The extension is loaded unpacked or as
 > a temporary add-on; nothing is published to the Chrome Web Store or to
 > addons.mozilla.org. See [Known issues](#known-issues-and-residual-risks) and
 > [`QA_REPORT.md`](QA_REPORT.md) before relying on it.
@@ -23,7 +23,7 @@ Licensed under the [Apache License 2.0](LICENSE) · source:
 | Feature | How it works | Default |
 |---|---|---|
 | Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 109 rules) blocks known ad/tracker domains for main frames, sub-frames, scripts, images and XHR. | **On** |
-| YouTube ad handling | Content script `content/youtube.js` on `*.youtube.com` and `m.youtube.com` clicks skip buttons, seeks in-stream ad videos to their end, and hides ad slots: player-area units plus in-feed, shelf, sidebar, search and masthead sponsored cards. An ad inside a feed cell also tags the enclosing tile wrapper (`ytd-rich-item-renderer`, `ytd-rich-section-renderer`, `ytd-rich-grid-media` or `ytd-item-section-renderer`) with `safeblock-hidden-tile`, so the grid cell is hidden with the ad instead of staying as a blank gap. Runs only while ad blocking is on. | Follows ad blocking |
+| YouTube ad handling | Content script `content/youtube.js` on `*.youtube.com` and `m.youtube.com` clicks skip buttons, fast-forwards an in-stream ad to its end only when that end is inside the video's seekable range (an unbuffered mid-roll plays through with YouTube's own badge, countdown and skip button visible), and hides ad slots: player-area units plus in-feed, shelf, sidebar, search and masthead sponsored cards. An ad inside a feed cell also tags the enclosing tile wrapper (`ytd-rich-item-renderer`, `ytd-rich-section-renderer`, `ytd-rich-grid-media` or `ytd-item-section-renderer`) with `safeblock-hidden-tile`, so the grid cell is hidden with the ad instead of staying as a blank gap. Runs only while ad blocking is on. | Follows ad blocking |
 | Adult content filter | Second static ruleset `adult_filter` (`rules/adult_filter.json`, 181 rules) blocks known adult domains. Disabled in the manifest and off in settings until the user turns it on. | **Off (opt-in)** |
 
 The adult filter is **never enabled automatically**. Its ruleset ships with
@@ -236,13 +236,13 @@ Then reload the extension (see below) so the new ruleset is read.
   then turn it back on.
 - **YouTube DOM changes can break the content script.** `content/youtube.js`
   relies on YouTube's class names and custom element names (`.ytp-ad-skip-button*`,
-  `.ad-interrupting video`, `.ytp-ad-module`, `ytd-ad-slot-renderer`, …). If
-  YouTube renames or restructures them, ad handling silently stops while domain
-  blocking keeps working.
+  `.ad-interrupting video`, `ytd-ad-slot-renderer`, …). If YouTube renames or
+  restructures them, ad handling silently stops while domain blocking keeps
+  working.
 - **In-feed ad hiding is cosmetic, best-effort DOM filtering.** Sponsored cards
   are hidden by an injected `display: none` style that matches YouTube's current
   custom elements: player-area units (`#player-ads`,
-  `.ytp-ad-overlay-container`, `ytd-display-ad-renderer`, `.ytp-ad-module`) and
+  `.ytp-ad-overlay-container`, `ytd-display-ad-renderer`) and
   in-feed, shelf, sidebar, search and masthead units (`ytd-ad-slot-renderer`,
   `ytd-in-feed-ad-layout-renderer`, `ytd-promoted-sparkles-web-renderer`,
   `ytd-promoted-video-renderer`, `ytd-compact-promoted-video-renderer`,
@@ -265,6 +265,14 @@ Then reload the extension (see below) so the new ruleset is read.
   style on YouTube's SPA navigation, but it never guarantees that every
   sponsored card is removed. Hiding is checked against a stub DOM only; no
   live-browser YouTube test is recorded.
+- **In-stream fast-forward is bounded.** The script seeks an ad video only when
+  `duration - 0.1` lies inside `video.seekable`, and it spaces and caps attempts
+  per ad. A mid-roll whose end is not buffered yet is not seeked: it plays
+  through with YouTube's badge, countdown and skip button still visible in
+  `.ytp-ad-module` (that element is deliberately not hidden), instead of
+  jumping into unfetched data and freezing the player. If the bounded attempts
+  leave the playhead in place, the script calls `video.play()` once to resume
+  playback.
 - **Unpacked extension needs reloading after code changes.** After editing JS,
   HTML, CSS or rules, click the reload button on the SafeBlock card in
   `chrome://extensions`; in Firefox, remove and re-add the temporary add-on.

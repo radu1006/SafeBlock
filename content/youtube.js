@@ -29,11 +29,12 @@
   const OVERLAY_CLOSE_SELECTORS = [".ytp-ad-overlay-close-button"];
   const AD_VIDEO_SELECTOR = ".ad-interrupting video, video.ad-showing";
   const HIDE_SELECTORS = [
-    // Player-area ads.
+    // Player-area ads. `.ytp-ad-module` is deliberately not listed: it holds
+    // the ad badge, countdown and skip button, which must stay usable so the
+    // user can leave an ad that cannot be fast-forwarded safely.
     "#player-ads",
     ".ytp-ad-overlay-container",
     "ytd-display-ad-renderer",
-    ".ytp-ad-module",
     // In-feed, promoted, shelf and masthead ads. These are first-party DOM, so
     // they can only be hidden here and not through the network rulesets.
     "ytd-ad-slot-renderer",
@@ -82,8 +83,8 @@
   const TILE_MARKER_SELECTOR = "." + TILE_MARKER_CLASS;
   // Every element-name entry of HIDE_SELECTORS is an ad renderer and therefore
   // a valid anchor for the wrapper pass; the id/class entries (#player-ads,
-  // .ytp-ad-module, ...) cover player and masthead units that never sit inside
-  // a feed cell.
+  // #masthead-ad, ...) cover player and masthead units that never sit inside a
+  // feed cell.
   const TILE_ANCHOR_SELECTORS = HIDE_SELECTORS.filter(function (selector) {
     return selector.charAt(0) !== "." && selector.charAt(0) !== "#";
   });
@@ -93,12 +94,21 @@
   const STYLE_ID = "safeblock-youtube-ads";
   const DEBOUNCE_MS = 250;
   const CLICK_COOLDOWN_MS = 1000;
+  // A mid-roll ad can report the stitched-stream length as `duration` while the
+  // ad's real end is still in unfetched data. A seek is therefore only issued
+  // when its target is inside `video.seekable`, spaced by a cooldown, and
+  // capped per ad so a bad seek cannot repeat on every 250 ms pass.
+  const SEEK_END_MARGIN = 0.1;
+  const SEEK_NEAR_END_MARGIN = 0.5;
+  const SEEK_COOLDOWN_MS = 1000;
+  const MAX_SEEK_ATTEMPTS = 2;
 
   let running = false;
   let observer = null;
   let observedTarget = null;
   let debounceTimer = null;
   const clickedAt = typeof WeakMap === "function" ? new WeakMap() : null;
+  const seekState = typeof WeakMap === "function" ? new WeakMap() : null;
 
   // Run `fn` for every node matching `selector`, swallowing selector errors.
   function each(selector, fn) {
@@ -151,7 +161,82 @@
     });
   }
 
-  // Seeking an ad to its end is only safe once a finite duration is known.
+  // True only when `target` (seconds) is inside one of the video's seekable
+  // ranges. On a mid-roll ad `duration` can be the whole stitched stream while
+  // only the buffered part is seekable; jumping past it froze the player on a
+  // black frame, so an unreachable target is not seeked at all.
+  function isSeekTargetAvailable(video, target) {
+    const ranges = video.seekable;
+    if (!ranges || typeof ranges.length !== "number") {
+      return false;
+    }
+    for (let index = 0; index < ranges.length; index += 1) {
+      let start = null;
+      let end = null;
+      try {
+        start = ranges.start(index);
+        end = ranges.end(index);
+      } catch (error) {
+        continue;
+      }
+      if (typeof start !== "number" || typeof end !== "number" ||
+          !isFinite(start) || !isFinite(end)) {
+        continue;
+      }
+      if (target >= start && target <= end) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Per-video attempt bookkeeping. A duration change means a new ad or video,
+  // which resets the cap; the WeakMap keeps a detached player collectable.
+  function seekStateFor(video, duration) {
+    if (!seekState) {
+      return null;
+    }
+    let state = seekState.get(video);
+    if (!state || state.duration !== duration) {
+      state = {
+        duration: duration,
+        attempts: 0,
+        attemptedAt: 0,
+        exhausted: false,
+        recovered: false
+      };
+      seekState.set(video, state);
+    }
+    return state;
+  }
+
+  // An abandoned seek can leave the player paused: the write was rejected or it
+  // stalled short of the ad's end, so nothing else kicks playback off again.
+  // The player is nudged once per ad, and a rejected autoplay promise is
+  // swallowed so a browser that refuses it does not raise an unhandled
+  // rejection. Retrying is pointless; the ad's own controls stay usable.
+  function resumePlayback(video, state) {
+    if (!state || state.recovered) {
+      return;
+    }
+    state.recovered = true;
+    if (typeof video.play !== "function") {
+      return;
+    }
+    try {
+      const pending = video.play();
+      if (pending && typeof pending.catch === "function") {
+        pending.catch(function () {});
+      }
+    } catch (error) {
+      // Ignore a player that refuses to resume.
+    }
+  }
+
+  // Seeking an ad to its end is only safe once a finite duration is known and
+  // the end is actually seekable. Attempts are spaced out and capped per ad: a
+  // seek that throws or does not take effect must not be re-issued on every
+  // debounced pass, which is what left the player stuck on a black frame.
   function fastForwardAdVideos() {
     each(AD_VIDEO_SELECTOR, function (video) {
       if (!video || typeof video.currentTime !== "number") {
@@ -161,13 +246,37 @@
       if (typeof duration !== "number" || !isFinite(duration) || duration <= 0) {
         return;
       }
-      if (video.currentTime >= duration - 0.5) {
+      if (video.currentTime >= duration - SEEK_NEAR_END_MARGIN) {
         return;
       }
+      const target = Math.max(0, duration - SEEK_END_MARGIN);
+      if (!isSeekTargetAvailable(video, target)) {
+        return;
+      }
+      const state = seekStateFor(video, duration);
+      if (state) {
+        if (state.exhausted) {
+          return;
+        }
+        const now = Date.now();
+        if (state.attempts > 0 &&
+            now - state.attemptedAt < SEEK_COOLDOWN_MS) {
+          return;
+        }
+        if (state.attempts >= MAX_SEEK_ATTEMPTS) {
+          state.exhausted = true;
+          resumePlayback(video, state);
+          return;
+        }
+        state.attempts += 1;
+        state.attemptedAt = now;
+      }
       try {
-        video.currentTime = Math.max(0, duration - 0.1);
+        video.currentTime = target;
       } catch (error) {
-        // Ignore a video that is not seekable yet.
+        // Ignore a video that is not seekable yet; the attempt is already
+        // counted, so a throwing seek cannot retry on every pass.
+        resumePlayback(video, state);
       }
     });
   }
