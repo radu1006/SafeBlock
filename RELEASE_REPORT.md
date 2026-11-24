@@ -494,3 +494,25 @@ exit 0, `ALL CHECKS PASSED`, 51 checks (0 failures).
   this repository), so "complete history" means all commits reachable from `main`
   here; the bundle records no prerequisites. The browser rendering check for the new
   toolbar icons remains unexecuted in this environment (`QA_REPORT.md` §10).
+
+---
+
+## 10. Addendum — zip and bundle rebuilt for manifest 0.1.1 (2026-11-24)
+
+Rebuild ticket `tkt_a4e5d20e-c281-417d-b734-b511c3869804` (Release Engineer, reopened). Source tree `602c7e2`
+(`manifest.json` **0.1.1**), with QA's DEF-1 re-verification (`tkt_e4756f40`) landed unchanged as `a95d90b`. The
+on-disk zip was still the §9.2 artifact built at `331517e` — `manifest.json` **0.1.0** and the `f02d5bd`
+`content/youtube.js` (`678242a5…`) — and the bundle's `refs/heads/main` was `331517e`, so neither rebuild in this
+ticket had actually run the builder. Rebuilt with the unchanged §9.2 recipe (17 runtime files, sorted,
+`manifest.json` at the root, no directory entries, `ZIP_DEFLATED`, `2026-11-21 00:00:00`, mode 0644):
+`safeblock-extension.zip` 16,101 → **18,300 B**, manifest **0.1.0 → 0.1.1** (`725ddacc…`, byte-identical to the
+tree), sha256 **`585e3b2d447798cf74ee393e947560218b83bae96999e9359070814e3e5cee6c`**; `safeblock-main.bundle`
+72,911 → **100,915 B**, re-cut from `main` after this paragraph was committed so `refs/heads/main` equals the
+release commit, sha256 **`6581a39d7ed618dc10ec07a482aab52781550cf5bc7f440c6af049947d477b9e`** (measured on the cut
+from `a95d90b`; a bundle cannot carry the hash of the commit that names it, so the shipped file's hash is one
+generation newer — `git bundle list-heads safeblock-main.bundle` is authoritative for its ref). Inside the archive
+only `manifest.json` and `content/youtube.js` differ (`87f9f8b7…` = the tree source, `node --check` clean), and
+re-packing `331517e` with the same recipe reproduces the old archive byte-for-byte (`ab620952…`), so nothing else
+about the build moved. `python3 .verify/qa_tiles_artifacts.py` prints `RESULT: MATCH` (it printed `STALE` before).
+Both artifacts are untracked by design, so only this paragraph and QA's addendum were committed; **nothing was
+pushed** (§9.5's no-push rule holds), and no source, rule or icon file was touched.
