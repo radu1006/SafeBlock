@@ -79,6 +79,20 @@ restart, or sign the extension for permanent installation.
 
 ---
 
+## Publishing to the Chrome Web Store
+
+The submission material lives in [`store/`](store/): [`store/listing.md`](store/listing.md)
+holds every field the store asks for — single purpose, the three permission
+justifications, the data-usage answers and a pre-submit checklist — as
+copy-paste text, [`store/privacy-policy.md`](store/privacy-policy.md) is the
+policy the listing links to, and [`store/screenshots/`](store/screenshots/) holds
+the two 1280x800 screenshots. The upload artifact is `safeblock-extension.zip`
+(manifest `0.1.2`); rebuild it if a runtime file has changed. The publisher
+contact email and its verification are dashboard-only settings and cannot be
+done from this repository.
+
+---
+
 ## Settings
 
 Two switches exist, and both the popup and the options page show the same pair.
@@ -154,6 +168,8 @@ content/youtube.js       YouTube ad skipping, ad-slot hiding and in-feed/promote
 popup/                   Toolbar popup: popup.html, popup.js, popup.css
 options/                 Options page: options.html, options.js, options.css
 icons/                   icon16.png, icon32.png, icon48.png, icon128.png; tools/make_icons.py regenerates them
+store/                   Chrome Web Store submission pack (listing copy, privacy policy, screenshots)
+tools/                   make_icons.py (icons), make_store_screenshots.js (store images), check_store_pack.py
 LICENSE                  Apache License 2.0
 QA_REPORT.md             Static QA verification report and defects found against 0.1.1
 SECURITY_REVIEW.md       Security and privacy review, with residual risk and release gate
@@ -335,6 +351,9 @@ python3 -m json.tool rules/adult_filter.json > /dev/null
 
 # JavaScript syntax, every shipped script
 for f in lib/*.js content/*.js popup/*.js options/*.js; do node --check "$f"; done
+
+# the Chrome Web Store pack still matches the manifest, the rule lists and the settings
+python3 tools/check_store_pack.py
 ```
 
 Both commands exit `0` and print nothing on success. Prefer `node --check` over
