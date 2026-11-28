@@ -96,7 +96,7 @@ def main():
           manifest["declarative_net_request"]["rule_resources"][1]["enabled"] is False)
 
     for name, rules, low, high, priority in (
-            ("ads_trackers.json", ads, 1, 109, 1),
+            ("ads_trackers.json", ads, 1, 132, 1),
             ("adult_filter.json", adult, 1000, 1180, 2)):
         check("%s is %d rules" % (name, len(rules)), len(rules) == high - low + 1,
               "found " + str(len(rules)))

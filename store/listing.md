@@ -14,7 +14,7 @@ Everything the Chrome Web Store asks for when it refuses to publish with:
 Each item below is copy-paste text or a click path. Nothing here changes the
 extension: `manifest.json`, `lib/`, `content/`, `popup/`, `options/`, `rules/` and
 `icons/` are untouched, and `safeblock-extension.zip` is the same build
-(`0.1.2`).
+(`0.1.3`).
 
 ## 0. Where each field goes
 
@@ -40,9 +40,9 @@ the email has to arrive and be clicked before publishing is allowed.
 
 | Fact | Where it is verifiable |
 |---|---|
-| Manifest V3, version `0.1.2`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
+| Manifest V3, version `0.1.3`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
 | No `host_permissions`, no `webRequest`, no background page or service worker, no `<all_urls>` | `manifest.json` (whole file) |
-| Two **static** rulesets: `ads_trackers` (109 rules, ids 1–109, priority 1, enabled) and `adult_filter` (181 rules, ids 1000–1180, priority 2, **disabled**) | `manifest.json:10-23`, `rules/*.json` |
+| Two **static** rulesets: `ads_trackers` (132 rules, ids 1–132, priority 1, enabled) and `adult_filter` (181 rules, ids 1000–1180, priority 2, **disabled**) | `manifest.json:10-23`, `rules/*.json` |
 | Every rule is `{"type": "block"}` — no redirect, no header rewrite | `python3 -c "import json;print({r['action']['type'] for r in json.load(open('rules/ads_trackers.json'))})"` |
 | One content script, YouTube only: `*://*.youtube.com/*` | `manifest.json:24-36` |
 | Storage holds exactly two booleans, `adBlocking` (default `true`) and `adultFilter` (default `false`), in `storage.local` | `lib/settings.js:9-12` |
@@ -122,7 +122,7 @@ SafeBlock blocks unwanted web requests: ad and tracker domains by default, and k
 ### 4.1 `declarativeNetRequest`
 
 ```
-SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 109 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
+SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 132 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
 ```
 
 ### 4.2 `storage`
@@ -253,7 +253,7 @@ Run through this before pressing **Submit for review**:
 - [ ] Dashboard → **Settings**: contact email entered **and verified** (§9)
 - [ ] 2-Step Verification on the publisher account (§9.5)
 - [ ] **Save Draft**, reload the item, confirm no error banner remains
-- [ ] Upload `safeblock-extension.zip` (0.1.2) if the draft still holds an older
+- [ ] Upload `safeblock-extension.zip` (0.1.3) if the draft still holds an older
       build, then **Submit for review**
 
 ## 11. What reviewers may still question

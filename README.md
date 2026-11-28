@@ -8,7 +8,7 @@ adult content filter.
 There is no background page, no remote code, no telemetry and no logging: the
 extension ships two static JSON rule lists and two settings booleans.
 
-> **Status:** early development (`0.1.2`). The extension is loaded unpacked or as
+> **Status:** early development (`0.1.3`). The extension is loaded unpacked or as
 > a temporary add-on; nothing is published to the Chrome Web Store or to
 > addons.mozilla.org. See [Known issues](#known-issues-and-residual-risks) and
 > [`QA_REPORT.md`](QA_REPORT.md) before relying on it.
@@ -22,13 +22,40 @@ Licensed under the [Apache License 2.0](LICENSE) · source:
 
 | Feature | How it works | Default |
 |---|---|---|
-| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 109 rules) blocks known ad/tracker domains for main frames, sub-frames, scripts, images and XHR. | **On** |
+| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 132 rules) blocks known ad/tracker domains for main frames, sub-frames, scripts, images, XHR and media. The last 23 rules cover video pre-roll: the ad networks that sell in-player and pop-under inventory on tube sites, plus the `/vast.php?idzone=` ad-request endpoint a player fetches before it can play a pre-roll (see [Video pre-roll ads](#video-pre-roll-ads)). | **On** |
 | YouTube ad handling | Content script `content/youtube.js` on `*.youtube.com` and `m.youtube.com` clicks skip buttons, fast-forwards an in-stream ad to its end only when that end is inside the video's seekable range (an unbuffered mid-roll plays through with YouTube's own badge, countdown and skip button visible), and hides ad slots: player-area units plus in-feed, shelf, sidebar, search and masthead sponsored cards. An ad inside a feed cell also tags the enclosing tile wrapper (`ytd-rich-item-renderer`, `ytd-rich-section-renderer`, `ytd-rich-grid-media` or `ytd-item-section-renderer`) with `safeblock-hidden-tile`, so the grid cell is hidden with the ad instead of staying as a blank gap. Runs only while ad blocking is on. | Follows ad blocking |
 | Adult content filter | Second static ruleset `adult_filter` (`rules/adult_filter.json`, 181 rules) blocks known adult domains. Disabled in the manifest and off in settings until the user turns it on. | **Off (opt-in)** |
 
 The adult filter is **never enabled automatically**. Its ruleset ships with
 `"enabled": false` in `manifest.json`, and the settings default
 (`lib/settings.js`) is `adultFilter: false`.
+
+### Video pre-roll ads
+
+A pre-roll is an ad the player plays before the video starts. Where the player
+fetches that ad from its own ad server, it can be blocked at the network layer
+like any other request, so the last 23 rules of `ads_trackers` cover it:
+
+- **The VAST ad request.** `declarativeNetRequest` cannot parse the player's
+  configuration, but a pre-roll needs an ad document first. The two path rules
+  `/vast.php?idzone=` and `/vast.php?*&idzone=` block that request on any host,
+  including the first-party ad server a tube site runs on its own domain, which
+  a domain rule cannot reach without blocking the site itself. The player then
+  has no ad to play. What it does instead — start the video or show its own
+  error — is the player's behaviour, not something this extension controls.
+- **The networks that sell the inventory.** Rules 110-130 block the ad networks
+  behind in-player, interstitial and pop-under ads on tube sites: ExoClick
+  (`exoclick.com`, `exosrv.com`), TrafficJunky, JuicyAds, EroAdvertising,
+  Adnium, Clickadu, HilltopAds, Adsterra's ad server, ExoClick's `exdynsrv`
+  creative host, RealSRV, `tsyndicate`, PopAds and PopCash. Every one of those 21
+  domains has an exact `||domain^` entry in EasyList's adserver list, so the
+  list is a copy of published rules rather than a guess about one site; the two
+  path rules reproduce entries in uBlock Origin's `uAssets` filters.
+
+Those rules are the only way to reach a pre-roll without a site content script.
+Sites that stitch an ad creative into their own player from the same host and
+path as the video (no separate ad request) need page-level handling instead;
+that is the gap described under [Limitations](#limitations-and-troubleshooting).
 
 ---
 
@@ -87,7 +114,7 @@ justifications, the data-usage answers and a pre-submit checklist — as
 copy-paste text, [`store/privacy-policy.md`](store/privacy-policy.md) is the
 policy the listing links to, and [`store/screenshots/`](store/screenshots/) holds
 the two 1280x800 screenshots. The upload artifact is `safeblock-extension.zip`
-(manifest `0.1.2`); rebuild it if a runtime file has changed. The publisher
+(manifest `0.1.3`); rebuild it if a runtime file has changed. The publisher
 contact email and its verification are dashboard-only settings and cannot be
 done from this repository.
 
@@ -159,7 +186,7 @@ same settings independently and start or stop themselves.
 
 ```
 manifest.json            MV3 manifest: permissions, rulesets, content scripts, popup/options
-rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-109, priority 1)
+rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-132, priority 1)
 rules/adult_filter.json  Static DNR block list for adult domains (ids 1000-1180, priority 2)
 lib/compat.js            Aliases chrome -> browser so one code path works in both engines
 lib/settings.js          Defaults + getSettings()/setSettings() over browser.storage.local
@@ -169,7 +196,7 @@ popup/                   Toolbar popup: popup.html, popup.js, popup.css
 options/                 Options page: options.html, options.js, options.css
 icons/                   icon16.png, icon32.png, icon48.png, icon128.png; tools/make_icons.py regenerates them
 store/                   Chrome Web Store submission pack (listing copy, privacy policy, screenshots)
-tools/                   make_icons.py (icons), make_store_screenshots.js (store images), check_store_pack.py
+tools/                   make_icons.py (icons), make_store_screenshots.js (store images), check_store_pack.py, check_ad_rules.py
 LICENSE                  Apache License 2.0
 QA_REPORT.md             Static QA verification report and defects found against 0.1.1
 SECURITY_REVIEW.md       Security and privacy review, with residual risk and release gate
@@ -190,7 +217,7 @@ this:
 
 ```json
 {
-  "id": 110,
+  "id": 133,
   "priority": 1,
   "action": { "type": "block" },
   "condition": {
@@ -201,6 +228,7 @@ this:
       "script",
       "image",
       "xmlhttprequest",
+      "media",
       "ping",
       "object",
       "other"
@@ -217,17 +245,24 @@ this:
 
 Conventions used by both files:
 
-- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`109`, so the
-  next free id is `110`); adult `1000` and up (currently `1000`–`1180`, so the
+- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`132`, so the
+  next free id is `133`); adult `1000` and up (currently `1000`–`1180`, so the
   next free id is `1181`). Ids must be unique, and the two ranges must not
   overlap.
 - Anchor a domain filter with the `||domain^` form so it matches the domain and
   its subdomains only. A bare `||domain/path` also matches longer paths.
 - `resourceTypes` lists the request kinds to block; copy the existing list unless
-  you need something narrower. Every rule currently covers `main_frame`,
-  `sub_frame`, `script`, `image`, `xmlhttprequest`, `ping`, `object` and `other`,
-  so `navigator.sendBeacon()`/`<a ping>` beacons and `<object>`/`<embed>` loads
-  to a listed domain are blocked as well.
+  you need something narrower. Rules 1–109 cover `main_frame`, `sub_frame`,
+  `script`, `image`, `xmlhttprequest`, `ping`, `object` and `other`, so
+  `navigator.sendBeacon()`/`<a ping>` beacons and `<object>`/`<embed>` loads to a
+  listed domain are blocked as well. Rules 110–132 add `media`, because a video
+  pre-roll creative is fetched as a media request; the older group keeps the
+  resource set it was last reviewed with, so adding `media` there is a separate
+  change.
+- A `urlFilter` without `||` is a substring match anywhere in the URL, which is
+  how the two `/vast.php?idzone=` rules reach an ad server on any host. Only add
+  a path filter when the path is ad-serving by definition, or it blocks ordinary
+  content too.
 - Existing rules use `"priority": 1` (ads) and `"priority": 2` (adult).
 
 **The JSON must stay valid**, or the browser will refuse to load the extension
@@ -301,6 +336,34 @@ Then reload the extension (see below) so the new ruleset is read.
   site's own domain are not in the list; adding that domain would block the
   whole site. Add only dedicated ad/tracker hosts.
 
+### Video pre-roll ads: limits
+
+- **A pre-roll served from the video's own URL cannot be blocked this way.** The
+  VAST path rules stop the ad request a player makes before playback. If a site
+  instead stitches the ad creative into the same host and path as the video, or
+  drives it from a page variable read out of inline script, there is no request
+  to block: a domain rule would take the video with it, and `resourceTypes`
+  cannot tell the creative from the content. That case needs a page-level script
+  that runs before the player initialises, i.e. a content script in the page's
+  own JavaScript world. This extension does not ship one: `world: "MAIN"` in a
+  content script needs Chrome 111+ and Firefox 128+, while the manifest supports
+  Firefox 113, and a second content-script entry would change the single
+  YouTube-only script claim in `manifest.json`. Recorded as a follow-up, not
+  implemented.
+- **The blocked request is the ad document, not the ad itself.** When the VAST
+  request is blocked the player gets no ad to play; whether it then starts the
+  video, shows its own spinner or displays an error is the player's choice, and
+  it can change without notice. A site that treats a failed ad request as a
+  playback error is worse off than before — this is the trade every ad blocker
+  makes, and it is not verified on any live site here.
+- **The host list is curated from public filter lists, not from one site.** The
+  21 network domains each have an exact `||domain^` entry in EasyList's adserver
+  list, and the two path rules reproduce entries in uBlock Origin's `uAssets`
+  filters. Sites change vendors and CDN hostnames; nothing re-checks the list, so
+  a network that starts serving from a new host is missed until a rule is added.
+  `tools/check_ad_rules.py` proves the shipped filters match the sample URLs they
+  are meant to, not that a given site still uses those hosts.
+
 ### Known issues and residual risks
 
 - **Not exercised in a browser.** All of the verification recorded in
@@ -354,9 +417,15 @@ for f in lib/*.js content/*.js popup/*.js options/*.js; do node --check "$f"; do
 
 # the Chrome Web Store pack still matches the manifest, the rule lists and the settings
 python3 tools/check_store_pack.py
+
+# the rule lists still hold: ids, priorities, resource types, and the URLs the
+# shipped urlFilters do and do not match (video pre-roll rules included)
+python3 tools/check_ad_rules.py
 ```
 
-Both commands exit `0` and print nothing on success. Prefer `node --check` over
+The first four commands exit `0` and print nothing on success;
+`tools/check_ad_rules.py` prints one `PASS` line per assertion and exits `0` when
+they all hold. Prefer `node --check` over
 running the files: the scripts expect `browser.storage` and a DOM, so they only
 execute inside the extension.
 
