@@ -48,8 +48,8 @@ to a browser account or to another machine.
 
 | Permission | Used for | What it does **not** do |
 |---|---|---|
-| `declarativeNetRequest` | Applying SafeBlock's two static block lists through the browser's own networking engine. The only API call the extension makes is `updateEnabledRulesets()`, when you flip a toggle. | No `webRequest` access, no redirect or header rewriting, no reading of request data by extension code. |
-| `storage` | Remembering the two switches above. | Nothing else is written; no page data is stored. |
+| `declarativeNetRequest` | Applying SafeBlock's two static block lists through the browser's own networking engine. The only `declarativeNetRequest` call the extension makes is `updateEnabledRulesets()`, when you flip a toggle. | No `webRequest` access, no redirect or header rewriting, no reading of request data by extension code. |
+| `storage` | Remembering the two switches above, and telling the YouTube script when one changes. | Nothing else is written; no page data is stored. |
 | Access to `youtube.com` (one content script) | Dismissing YouTube's ads when ad blocking is on (see §4). | No access to any other site. There is no all-sites permission. |
 
 ## 4. What happens on YouTube

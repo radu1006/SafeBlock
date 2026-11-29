@@ -122,13 +122,13 @@ SafeBlock blocks unwanted web requests: ad and tracker domains by default, and k
 ### 4.1 `declarativeNetRequest`
 
 ```
-SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 132 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
+SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 132 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only declarativeNetRequest API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
 ```
 
 ### 4.2 `storage`
 
 ```
-Used only to remember the user's two on/off switches, in browser.storage.local: adBlocking (default true) and adultFilter (default false). The toolbar popup and the options page both read them so the two surfaces cannot disagree, and the choice survives a browser restart. Nothing else is written — no URLs, page titles, history, cookies or page content — and storage.sync is not used, so the values never leave the device. Without this permission every toggle would reset on restart and the opt-in adult filter could not be remembered.
+Used only to remember the user's two on/off switches, in browser.storage.local: adBlocking (default true) and adultFilter (default false). The toolbar popup and the options page both read them so the two surfaces cannot disagree, and the YouTube content script subscribes to storage.onChanged so flipping a switch takes effect without a page reload; that listener reads only those two keys. The choice survives a browser restart. Nothing else is written — no URLs, page titles, history, cookies or page content — and storage.sync is not used, so the values never leave the device. Without this permission every toggle would reset on restart and the opt-in adult filter could not be remembered.
 ```
 
 ### 4.3 Host permission (the YouTube content script)

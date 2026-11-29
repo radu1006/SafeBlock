@@ -116,6 +116,25 @@ def main():
     check("adultFilter defaults to false",
           re.search(r"adultFilter:\s*false", settings_js) is not None)
 
+    print("Extension API surface vs the pack")
+    namespaces = set()
+    for folder in ("lib", "content", "popup", "options"):
+        for name in sorted(os.listdir(os.path.join(REPO_ROOT, folder))):
+            if not name.endswith(".js"):
+                continue
+            text = read(os.path.join(REPO_ROOT, folder, name))
+            namespaces.update(re.findall(r"\bbrowser\.([A-Za-z0-9_]+)", text))
+    check("only the two justified API namespaces are used",
+          namespaces == {"storage", "declarativeNetRequest"}, str(sorted(namespaces)))
+    for namespace in sorted(namespaces):
+        check("API namespace %r named in the pack" % namespace, namespace in pack)
+    check("storage justification names the change listener",
+          "onChanged" in pack)
+    dnr_blocks = [block for block in blocks if block.startswith("SafeBlock is an ad")]
+    check("declarativeNetRequest justification scopes its only-call claim",
+          len(dnr_blocks) == 1 and "only declarativeNetRequest" in dnr_blocks[0],
+          "storage calls exist too, so the claim must be scoped to declarativeNetRequest")
+
     print("Store fields and limits")
     summary = [block for block in blocks if block.startswith("Blocks ads and trackers")]
     check("summary block present", len(summary) == 1)
