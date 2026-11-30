@@ -32,13 +32,18 @@ to a browser account or to another machine.
   analytics, no crash reporting, no advertising identifier and no server to send
   anything to.
 - **No network requests from extension code.** SafeBlock calls no `fetch`, no
-  `XMLHttpRequest`, no WebSocket and no beacon. The block lists are static files
-  inside the extension package, not downloads.
+  `XMLHttpRequest`, no WebSocket and no beacon. The page-world YouTube script
+  wraps the page's own `fetch` so it can read a player response on the way past,
+  but it starts no request of its own and does not change the address a request
+  goes to. The block lists are static files inside the extension package, not
+  downloads.
 - **No remote code.** All code is in the package. Nothing is fetched, evaluated
   or injected at runtime.
 - **No browsing history, tabs, cookies or page content.** SafeBlock does not
-  request those permissions and does not read page text, form fields or the
-  address of the page you are on.
+  request those permissions and does not read page text or form fields. The only
+  part of the page address it reads is the host and path, to tell a `/watch`
+  page from `/tv`, `tv.youtube.com`, `/embed/` and `/shorts/`; it keeps no record
+  of it.
 - **No logging.** The shipped code writes no console output and no files, so
   there is no local log to grow, leak or hand over.
 - **No selling or sharing.** There is nothing to sell or share: no data leaves
@@ -50,28 +55,31 @@ to a browser account or to another machine.
 |---|---|---|
 | `declarativeNetRequest` | Applying SafeBlock's two static block lists through the browser's own networking engine. The only `declarativeNetRequest` call the extension makes is `updateEnabledRulesets()`, when you flip a toggle. | No `webRequest` access, no redirect or header rewriting, no reading of request data by extension code. |
 | `storage` | Remembering the two switches above, and telling the YouTube script when one changes. | Nothing else is written; no page data is stored. |
-| Access to `youtube.com` (one content script) | Dismissing YouTube's ads when ad blocking is on (see §4). | No access to any other site. There is no all-sites permission. |
+| Access to `youtube.com` (two content scripts) | Dismissing YouTube's ads when ad blocking is on (see §4). | No access to any other site. There is no all-sites permission. |
 
 ## 4. What happens on YouTube
 
 YouTube's in-stream, in-feed, sidebar and masthead ads are served from
-youtube.com itself, so a domain block list cannot remove them. One content
-script, declared for `youtube.com` only, therefore runs on YouTube pages while ad
-blocking is on. It:
+youtube.com itself, so a domain block list cannot remove them. Two content
+scripts, both declared for `youtube.com` only, therefore run on YouTube pages.
+They:
 
-- clicks YouTube's own "Skip" button when it appears;
-- fast-forwards an in-stream ad video to its end, but only when that end is
+- remove the ad entries from YouTube's player response before the player reads
+  them, in the page's own JavaScript world;
+- click YouTube's own "Skip" button when it appears;
+- fast-forward an in-stream ad video to its end, but only when that end is
   already buffered, so the player never jumps into data it does not have;
-- hides YouTube's ad-only elements (player ad slots, in-feed and promoted cards,
+- hide YouTube's ad-only elements (player ad slots, in-feed and promoted cards,
   masthead and banner ads) with an injected stylesheet;
-- marks the feed tile that wraps an ad so the empty grid cell is hidden with it.
+- mark the feed tile that wraps an ad so the empty grid cell is hidden with it.
 
-The script looks only at YouTube's ad elements and their element names and class
-names. It does not read page text, form input, video titles, watch history or
-account information, and it sends nothing anywhere. When you turn ad blocking
-off it removes its stylesheet and its markers from the page and detaches its
-listeners; one passive storage listener stays registered so the switch can start
-it again without a page reload.
+The scripts look only at YouTube's ad elements and their element names and class
+names and at the player response needed to remove its ad entries. They do not
+read page text, form input, video titles, watch history or account information,
+and they send nothing anywhere. When you turn ad blocking off the DOM script
+removes its stylesheet and markers and detaches its listeners, and the page-world
+script stops rewriting the player response; one passive storage listener stays
+registered so the switch can start them again without a page reload.
 
 ## 5. The optional adult-domain filter
 

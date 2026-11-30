@@ -4,11 +4,19 @@
 //
 // Injected on YouTube pages only, and only while `adBlocking` is enabled in the
 // shared settings. It dismisses skippable ads, fast-forwards in-stream ad
-// videos where that is safe, hides ad slots/overlays, and hides the first-party
-// feed tile that wraps an in-feed ad so no empty grid cell is left behind. A
-// tile that is a multi-item container (a search result list, a feed section) is
-// only hidden while the ad is all it holds, so first-party content next to an
-// ad is never taken with it.
+// videos where that is safe, and hides ad slots, overlays and the one grid cell
+// that wraps an in-feed ad so no empty tile is left behind.
+//
+// Hiding is cell-only. The wrapper pass stops at a single cell
+// (ytd-rich-item-renderer) and at a Shorts reel cell; a multi-item container (a
+// search-result list, a feed section) is never collapsed, because doing that
+// took the first-party results that shared it with the ad (N8/DEF-4). The ad
+// renderer's own rule hides the ad inside such a container instead.
+//
+// The player passes are gated per surface, matching what the ad-filter lists
+// themselves refuse to touch: nothing is seeked on /tv, tv.youtube.com, /embed/
+// or /shorts/, and nothing is marked on /tv, tv.youtube.com or /embed/. The
+// skip click and the stylesheet stay on every surface.
 //
 // The script is self-terminating: when `adBlocking` is switched off it clears
 // its pending timer, disconnects its MutationObserver, removes its injected
@@ -50,48 +58,63 @@
     "ytd-banner-promo-renderer",
     "ytd-statement-banner-renderer",
     "ytd-brand-video-shelf-renderer",
-    "#masthead-ad"
+    "#masthead-ad",
+    // Merch, shopping and product overlays. The merch shelf rule is scoped to
+    // the related rail on purpose: a merch shelf under the video metadata is
+    // first-party content the user asked for, so it stays. `.ytp-ad-module` is
+    // still not listed above; only this separate promo badge is.
+    "#related ytd-merch-shelf-renderer",
+    "#shopping-timely-shelf",
+    "yt-overlay-product-sticker",
+    ".ytp-suggested-action-badge"
   ];
-  // Wrapper elements a feed ad sits inside. ytd-rich-item-renderer is a single
-  // grid cell; the other two are containers of many items. Hiding only the inner
-  // ad renderer leaves an empty cell, so the wrapper is collapsed instead. The
+  // The wrapper a feed ad sits inside. ytd-rich-item-renderer is a single grid
+  // cell; collapsing it removes the ad and leaves no blank tile behind. The
   // removed ytd-rich-grid-media is first-party card markup: it sits *inside* a
   // cell, so stopping there left the outer cell visible. See hideAdTiles().
-  const TILE_WRAPPER_TAGS = [
-    "ytd-rich-item-renderer",
-    "ytd-rich-section-renderer",
-    "ytd-item-section-renderer"
-  ];
-  // The wrapper tags above that hold many items rather than a single cell: a
-  // search-result list or a home-feed section. Marking one of these hides every
-  // result in it, so a container is only hidden while the ad is all it holds.
-  const TILE_CONTAINER_TAGS = [
-    "ytd-rich-section-renderer",
-    "ytd-item-section-renderer"
-  ];
-  // First-party renderers that share a container with an ad on real YouTube.
-  // If a container holds any of them, it is left visible and the ad renderer's
-  // own rule does the hiding.
-  const FIRST_PARTY_CONTENT_SELECTOR = [
-    "ytd-video-renderer",
-    "ytd-rich-grid-media",
-    "ytd-compact-video-renderer",
-    "ytd-shelf-renderer",
-    "ytd-grid-video-renderer"
-  ].join(", ");
+  //
+  // Multi-item containers are deliberately absent. ytd-rich-section-renderer
+  // and ytd-item-section-renderer hold many items, so marking one hides every
+  // result in it - a search section holding an ad plus a channel result
+  // disappeared (N8/DEF-4). The ad renderer's own rule hides the ad there.
+  const TILE_WRAPPER_TAGS = ["ytd-rich-item-renderer"];
   const TILE_MARKER_CLASS = "safeblock-hidden-tile";
   const TILE_MARKER_SELECTOR = "." + TILE_MARKER_CLASS;
+  // Shorts needs its own walk: the pager holds no ytd-rich-item-renderer. The
+  // ad slot sits inside the reel renderer, and the cell that has to collapse is
+  // the `.ytd-shorts` wrapper, falling back to the reel itself.
+  const SHORTS_ANCHOR_SELECTOR = "ytd-reel-video-renderer ytd-ad-slot-renderer";
+  const SHORTS_CELL_CLASS = "ytd-shorts";
+  const SHORTS_CELL_TAG = "ytd-shorts";
+  const SHORTS_REEL_TAG = "ytd-reel-video-renderer";
   // Every element-name entry of HIDE_SELECTORS is an ad renderer and therefore
   // a valid anchor for the wrapper pass; the id/class entries (#player-ads,
   // #masthead-ad, ...) cover player and masthead units that never sit inside a
-  // feed cell.
+  // feed cell. The shopping sticker is the exception: it can appear inside a
+  // first-party cell, and marking that cell would hide the video with it.
+  const TILE_ANCHOR_EXCLUDE = ["yt-overlay-product-sticker"];
   const TILE_ANCHOR_SELECTORS = HIDE_SELECTORS.filter(function (selector) {
-    return selector.charAt(0) !== "." && selector.charAt(0) !== "#";
+    return selector.charAt(0) !== "." && selector.charAt(0) !== "#" &&
+      TILE_ANCHOR_EXCLUDE.indexOf(selector) === -1;
   });
   const TILE_ANCHOR_QUERY = TILE_ANCHOR_SELECTORS.join(", ");
   const MAX_WRAPPER_DEPTH = 16;
   const STYLE_SELECTORS = HIDE_SELECTORS.concat([TILE_MARKER_SELECTOR]);
   const STYLE_ID = "safeblock-youtube-ads";
+  // The page-world pruner (content/page-world.js) cannot read browser.storage,
+  // so the setting is published on <html> as a page-readable flag. That file
+  // reads only an explicit "off" as off; a missing flag counts as enabled.
+  const AD_BLOCKING_ATTR = "data-safeblock-adblocking";
+  // Surface gating. manifest.json matches every youtube.com page, so the path
+  // decides which player passes may run at all.
+  const SURFACE_DEFAULT = "default";
+  const SURFACE_TV = "tv";
+  const SURFACE_EMBED = "embed";
+  const SURFACE_SHORTS = "shorts";
+  const TV_HOST = "tv.youtube.com";
+  const TV_PATH = "/tv";
+  const EMBED_PATH = "/embed/";
+  const SHORTS_PATH = "/shorts";
   const DEBOUNCE_MS = 250;
   const CLICK_COOLDOWN_MS = 1000;
   // A mid-roll ad can report the stitched-stream length as `duration` while the
@@ -311,27 +334,40 @@
     }
   }
 
-  // --- Feed tile wrappers ---------------------------------------------------
+  // --- Feed / Shorts cell wrappers -----------------------------------------
   //
   // Hiding an ad renderer inside `ytd-rich-item-renderer` removes the card but
   // leaves the wrapper (and its grid cell) in place, which shows up as a blank
   // tile. A CSS parent selector would be shorter, but the relational :has
   // pseudo-class only shipped in Firefox 121 while manifest.json allows gecko
   // strict_min_version 113.0, so such a rule would silently match nothing on
-  // Firefox 113-120. Instead the pass walks up to the nearest wrapper tag and
-  // marks it with a class hidden by the injected stylesheet. No inline
-  // element.style is used, so stop() can restore the page completely.
+  // Firefox 113-120. Instead the pass walks up to the nearest cell and marks it
+  // with a class hidden by the injected stylesheet. No inline element.style is
+  // used, so stop() can restore the page completely.
+  //
+  // The walk is cell-only. A multi-item container is not a wrapper target, so a
+  // search list or feed section that holds an ad next to first-party results is
+  // never marked and its results stay visible (N8/DEF-4).
 
-  function hasTileMarker(element) {
+  function elementTag(element) {
+    const name = element && (element.localName || element.tagName);
+    return name ? String(name).toLowerCase() : "";
+  }
+
+  function hasClass(element, className) {
     if (!element || !element.classList ||
         typeof element.classList.contains !== "function") {
       return false;
     }
     try {
-      return element.classList.contains(TILE_MARKER_CLASS);
+      return element.classList.contains(className);
     } catch (error) {
       return false;
     }
+  }
+
+  function hasTileMarker(element) {
+    return hasClass(element, TILE_MARKER_CLASS);
   }
 
   function addTileMarker(element) {
@@ -364,33 +400,12 @@
   }
 
   function isTileWrapper(element) {
-    if (!element) {
+    const tag = elementTag(element);
+    if (!tag) {
       return false;
     }
-    const name = element.localName || element.tagName;
-    if (!name) {
-      return false;
-    }
-    const tag = String(name).toLowerCase();
     for (let index = 0; index < TILE_WRAPPER_TAGS.length; index += 1) {
       if (tag === TILE_WRAPPER_TAGS[index]) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function isTileContainer(element) {
-    if (!element) {
-      return false;
-    }
-    const name = element.localName || element.tagName;
-    if (!name) {
-      return false;
-    }
-    const tag = String(name).toLowerCase();
-    for (let index = 0; index < TILE_CONTAINER_TAGS.length; index += 1) {
-      if (tag === TILE_CONTAINER_TAGS[index]) {
         return true;
       }
     }
@@ -412,6 +427,27 @@
     return null;
   }
 
+  // A Shorts reel holds its own ad slot, and the cell that must collapse is the
+  // `.ytd-shorts` wrapper; a build without that wrapper leaves the reel as the
+  // cell. Same depth cap and marker scheme as the feed cells.
+  function nearestShortsCell(node) {
+    let current = node ? node.parentNode : null;
+    let depth = 0;
+    let reel = null;
+    while (current && depth < MAX_WRAPPER_DEPTH) {
+      const tag = elementTag(current);
+      if (tag === SHORTS_CELL_TAG || hasClass(current, SHORTS_CELL_CLASS)) {
+        return current;
+      }
+      if (!reel && tag === SHORTS_REEL_TAG) {
+        reel = current;
+      }
+      current = current.parentNode;
+      depth += 1;
+    }
+    return reel;
+  }
+
   function containsAdRenderer(tile) {
     if (!tile || typeof tile.querySelector !== "function") {
       return true;
@@ -423,37 +459,16 @@
     }
   }
 
-  // A container can host first-party results next to an ad. Hiding it then
-  // hides content the user asked for, so containers get a stricter rule than a
-  // single cell: see shouldHideTile().
-  function containsFirstPartyContent(tile) {
-    if (!tile || typeof tile.querySelector !== "function") {
-      return false;
-    }
-    try {
-      return !!tile.querySelector(FIRST_PARTY_CONTENT_SELECTOR);
-    } catch (error) {
-      return true;
-    }
-  }
-
-  // A cell wrapper may be hidden once it holds an ad renderer. A container
-  // wrapper may only be hidden while the ad is its only content; otherwise the
-  // ad renderer's own rule hides the ad and the container stays visible.
+  // A marked cell may be hidden while it holds an ad renderer. Only single
+  // cells and Shorts reel cells are ever marked (see TILE_WRAPPER_TAGS and
+  // nearestShortsCell), so this cannot collapse a multi-item container.
   function shouldHideTile(tile) {
-    if (!containsAdRenderer(tile)) {
-      return false;
-    }
-    if (!isTileContainer(tile)) {
-      return true;
-    }
-    return !containsFirstPartyContent(tile);
+    return containsAdRenderer(tile);
   }
 
   // Idempotent: marking an already marked tile performs no DOM write. The prune
-  // step drops a stale marker when YouTube recycles a tile element for a normal
-  // video, or adds first-party content next to the ad in a shared container, so
-  // a reused cell or container cannot stay hidden.
+  // step drops a stale marker when YouTube recycles a cell for a normal video or
+  // swaps an ad reel for an organic one, so a reused cell cannot stay hidden.
   function hideAdTiles() {
     TILE_ANCHOR_SELECTORS.forEach(function (selector) {
       each(selector, function (adNode) {
@@ -462,6 +477,12 @@
           addTileMarker(wrapper);
         }
       });
+    });
+    each(SHORTS_ANCHOR_SELECTOR, function (adNode) {
+      const cell = nearestShortsCell(adNode);
+      if (cell && shouldHideTile(cell)) {
+        addTileMarker(cell);
+      }
     });
     each(TILE_MARKER_SELECTOR, function (tile) {
       if (!shouldHideTile(tile)) {
@@ -525,14 +546,58 @@
     }, DEBOUNCE_MS);
   }
 
+  // The manifest matches every youtube.com page, so the path decides which
+  // player passes may run. Read defensively: the stub-DOM probes load this file
+  // without a browser location.
+  function currentSurface() {
+    let loc = null;
+    if (typeof location !== "undefined" && location) {
+      loc = location;
+    } else if (document && document.location) {
+      loc = document.location;
+    }
+    if (!loc) {
+      return SURFACE_DEFAULT;
+    }
+    const path = typeof loc.pathname === "string" ? loc.pathname : "";
+    const host = typeof loc.hostname === "string" ? loc.hostname : "";
+    if (host === TV_HOST) {
+      return SURFACE_TV;
+    }
+    if (path.indexOf(EMBED_PATH) !== -1) {
+      return SURFACE_EMBED;
+    }
+    if (path === TV_PATH || path.indexOf(TV_PATH + "/") === 0) {
+      return SURFACE_TV;
+    }
+    if (path === SHORTS_PATH || path.indexOf(SHORTS_PATH + "/") === 0) {
+      return SURFACE_SHORTS;
+    }
+    return SURFACE_DEFAULT;
+  }
+
   function runChecks() {
     if (!running) {
       return;
     }
+    // The skip click is safe everywhere: it only presses a button YouTube
+    // already shows, and the stylesheet only matches the desktop DOM shapes.
     dismissAds();
-    fastForwardAdVideos();
     injectStyle();
-    hideAdTiles();
+    const surface = currentSurface();
+    if (surface === SURFACE_TV || surface === SURFACE_EMBED) {
+      // YouTube drives these players itself and a seek or a collapsed cell can
+      // break its UI, so neither pass runs. Markers a previous page left behind
+      // are cleared so an SPA navigation cannot keep a stale cell hidden.
+      stripTileMarkers();
+    } else {
+      // Shorts keeps the cell hiding but not the seek: a write can advance the
+      // pager past the wrong reel.
+      if (surface !== SURFACE_SHORTS) {
+        fastForwardAdVideos();
+      }
+      hideAdTiles();
+    }
     attachObserver();
   }
 
@@ -556,11 +621,26 @@
     }
   }
 
+  // Keep the page-readable adBlocking flag in sync. Best effort: if the page
+  // refuses the attribute write, page-world keeps its enabled default.
+  function publishAdBlocking(enabled) {
+    try {
+      if (!document || !document.documentElement ||
+          typeof document.documentElement.setAttribute !== "function") {
+        return;
+      }
+      document.documentElement.setAttribute(AD_BLOCKING_ATTR, enabled ? "on" : "off");
+    } catch (error) {
+      // The flag is advisory; page-world's absence default applies.
+    }
+  }
+
   function start() {
     if (running) {
       return;
     }
     running = true;
+    publishAdBlocking(true);
     injectStyle();
     watchNavigation(true);
     attachObserver();
@@ -569,6 +649,7 @@
 
   function stop() {
     running = false;
+    publishAdBlocking(false);
     if (debounceTimer !== null) {
       clearTimeout(debounceTimer);
       debounceTimer = null;
@@ -621,6 +702,7 @@
       return;
     }
     const next = changes.adBlocking ? changes.adBlocking.newValue : undefined;
+    publishAdBlocking(next !== false);
     if (next === false) {
       stop();
     } else {

@@ -732,7 +732,17 @@ async function main() {
   });
 
   // ---------------------------------------------------------------- I11
-  await check("I11", "HIDE_SELECTORS differs from the pre-fix copy only by .ytp-ad-module", async () => {
+  // Updated 2026-11-30 (QA Addendum 4). The 0.1.2 invariant was "only
+  // .ytp-ad-module was removed". The AdGuard-derived batch (G5) then added the
+  // four merch/shopping/product overlay selectors, so the invariant is now:
+  // .ytp-ad-module removed, exactly those four added, nothing else changed.
+  const G5_ADDED = [
+    "#related ytd-merch-shelf-renderer",
+    "#shopping-timely-shelf",
+    "yt-overlay-product-sticker",
+    ".ytp-suggested-action-badge"
+  ];
+  await check("I11", "HIDE_SELECTORS = pre-fix minus .ytp-ad-module plus exactly the four G5 overlays", async () => {
     assert(fs.existsSync(BASELINE),
       "baseline copy " + path.relative(ROOT, BASELINE) + " is missing");
     const before = readHideSelectors(readSource(BASELINE));
@@ -743,9 +753,11 @@ async function main() {
     const added = now.filter((selector) => before.indexOf(selector) === -1);
     assert(removed.length === 1 && removed[0] === ".ytp-ad-module",
       "removed entries = " + JSON.stringify(removed));
-    assert(added.length === 0, "added entries = " + JSON.stringify(added));
-    assert(now.length === before.length - 1,
-      "HIDE_SELECTORS count " + now.length + " != " + (before.length - 1));
+    assert(added.length === G5_ADDED.length &&
+      G5_ADDED.every((selector) => added.indexOf(selector) !== -1),
+      "added entries = " + JSON.stringify(added));
+    assert(now.length === before.length - 1 + G5_ADDED.length,
+      "HIDE_SELECTORS count " + now.length + " != " + (before.length - 1 + G5_ADDED.length));
     console.log("INFO I11 HIDE_SELECTORS " + before.length + " -> " + now.length +
       " removed=" + JSON.stringify(removed) + " added=" + JSON.stringify(added));
   });

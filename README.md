@@ -1,14 +1,14 @@
 # SafeBlock
 
 SafeBlock is a small, cross-browser Manifest V3 extension that blocks ad and
-tracker domains with the browser's own `declarativeNetRequest` engine, dismisses
-YouTube ads with a content script, and offers an **optional, off-by-default**
-adult content filter.
+tracker domains with the browser's own `declarativeNetRequest` engine, handles
+YouTube ads with two YouTube-only content scripts, and offers an **optional,
+off-by-default** adult content filter.
 
 There is no background page, no remote code, no telemetry and no logging: the
 extension ships two static JSON rule lists and two settings booleans.
 
-> **Status:** early development (`0.1.3`). The extension is loaded unpacked or as
+> **Status:** early development (`0.1.4`). The extension is loaded unpacked or as
 > a temporary add-on; nothing is published to the Chrome Web Store or to
 > addons.mozilla.org. See [Known issues](#known-issues-and-residual-risks) and
 > [`QA_REPORT.md`](QA_REPORT.md) before relying on it.
@@ -22,19 +22,112 @@ Licensed under the [Apache License 2.0](LICENSE) · source:
 
 | Feature | How it works | Default |
 |---|---|---|
-| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 132 rules) blocks known ad/tracker domains for main frames, sub-frames, scripts, images, XHR and media. The last 23 rules cover video pre-roll: the ad networks that sell in-player and pop-under inventory on tube sites, plus the `/vast.php?idzone=` ad-request endpoint a player fetches before it can play a pre-roll (see [Video pre-roll ads](#video-pre-roll-ads)). | **On** |
-| YouTube ad handling | Content script `content/youtube.js` on `*.youtube.com` and `m.youtube.com` clicks skip buttons, fast-forwards an in-stream ad to its end only when that end is inside the video's seekable range (an unbuffered mid-roll plays through with YouTube's own badge, countdown and skip button visible), and hides ad slots: player-area units plus in-feed, shelf, sidebar, search and masthead sponsored cards. An ad inside a feed cell also tags the enclosing tile wrapper (`ytd-rich-item-renderer`, `ytd-rich-section-renderer`, `ytd-rich-grid-media` or `ytd-item-section-renderer`) with `safeblock-hidden-tile`, so the grid cell is hidden with the ad instead of staying as a blank gap. Runs only while ad blocking is on. | Follows ad blocking |
+| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 136 rules) blocks known ad/tracker domains for main frames, sub-frames, scripts, images, XHR and media. Rules 110-136 cover video pre-roll and YouTube: the ad networks that sell in-player and pop-under inventory on tube sites, the `/vast.php?idzone=` ad-request endpoint a player fetches before it can play a pre-roll, and four YouTube ad endpoints (see [Video pre-roll ads](#video-pre-roll-ads)). | **On** |
+| YouTube ad handling | Two content scripts on `*://*.youtube.com/*`, both declared in `manifest.json`. `content/youtube.js` (isolated world, `document_idle`) clicks a skip button when one appears, seeks an in-stream ad video to its end only when that end is inside `video.seekable` (with a `video.play()` resume if the playhead stays put), and hides ad-only elements with an injected stylesheet — player slots, in-feed and shelf cards, sidebar and search ads, masthead banners, and the merch, shopping and product overlays. An ad inside a feed cell also tags that cell (`ytd-rich-item-renderer`, or the Shorts cell) with `safeblock-hidden-tile`; a multi-item container is never collapsed. `content/page-world.js` (`world: "MAIN"`, `document_start`, `/watch` only) deletes `adPlacements`, `playerAds` and `adSlots` from the `fetch` response for `/youtubei/v1/player` and from the page's `window.ytInitialPlayerResponse` before the player reads them. See [How YouTube ad handling works](#how-youtube-ad-handling-works). | Follows ad blocking (see the first-load caveat below) |
 | Adult content filter | Second static ruleset `adult_filter` (`rules/adult_filter.json`, 181 rules) blocks known adult domains. Disabled in the manifest and off in settings until the user turns it on. | **Off (opt-in)** |
 
 The adult filter is **never enabled automatically**. Its ruleset ships with
 `"enabled": false` in `manifest.json`, and the settings default
 (`lib/settings.js`) is `adultFilter: false`.
 
+### How YouTube ad handling works
+
+SafeBlock ships two content scripts, declared as the two `content_scripts`
+entries in `manifest.json:24-46`. Both match exactly `*://*.youtube.com/*`.
+There is no `host_permissions` key: the host access is the two content-script
+entries, not a separate permission.
+
+**Stage 1 — `content/youtube.js` (isolated world, `document_idle`).** The entry
+lists `lib/compat.js`, `lib/settings.js` and `content/youtube.js` and runs after
+the document has loaded. It acts on ads YouTube has already decided to serve:
+
+- it clicks YouTube's own skip button when one appears (never a synthetic
+  click on an ad itself);
+- it seeks an in-stream ad video to its end only when that end is inside
+  `video.seekable`, with a cooldown and a cap per ad, and resumes playback with
+  `video.play()` if the bounded attempts leave the playhead in place;
+- it hides ad-only elements with an injected stylesheet: player slots
+  (`#player-ads`, `.ytp-ad-overlay-container`, `ytd-display-ad-renderer`),
+  in-feed, shelf, sidebar, search and masthead units, and the merch, shopping
+  and product overlays (`#related ytd-merch-shelf-renderer`,
+  `#shopping-timely-shelf`, `yt-overlay-product-sticker`,
+  `.ytp-suggested-action-badge`). The merch rule is scoped to the related rail
+  on purpose, so a merch shelf under the video metadata stays; `.ytp-ad-module`
+  is deliberately not hidden so the ad badge, countdown and skip button stay
+  usable; and the product sticker is never used as a tile anchor because it can
+  sit inside a first-party cell;
+- it tags the single feed cell that wraps an in-feed ad with
+  `safeblock-hidden-tile` so no blank grid cell is left behind: the nearest
+  `ytd-rich-item-renderer`, or for Shorts the `.ytd-shorts` / `ytd-shorts` cell
+  around a `ytd-reel-video-renderer ytd-ad-slot-renderer`, falling back to the
+  reel itself. Hiding is **cell-only**: a multi-item container
+  (`ytd-rich-section-renderer`, `ytd-item-section-renderer`) is never collapsed,
+  so first-party results that share a container with an ad stay visible;
+- it publishes the current setting on `<html>` as the attribute
+  `data-safeblock-adblocking`, set to `"on"` or `"off"`.
+
+**Stage 2 — `content/page-world.js` (`"world": "MAIN"`, `document_start`).**
+This is the only entry that runs in the page's own JavaScript world, and it is
+the only way to stop a first-party ad before the player sees it. It deletes the
+keys `adPlacements`, `playerAds` and `adSlots` — at the top level and under a
+nested `playerResponse` object — from two places:
+
+- the JSON body of a `fetch` request to `/youtubei/v1/player`, by wrapping the
+  page's `fetch` and rebuilding the `Response` with the same `status`,
+  `statusText` and `headers` and every non-ad field untouched;
+- the page's own `window.ytInitialPlayerResponse` assignment, through an
+  accessor that prunes the value the page stores.
+
+The file ships inside the package: `tmp/build_zip.py` lists it in the `RUNTIME`
+set, so `safeblock-extension.zip` carries `content/page-world.js` next to
+`content/youtube.js`. It wraps `fetch` only — a player response delivered
+through `XMLHttpRequest` is not rewritten, which is the open G1 coverage gap
+recorded in [`QA_REPORT.md`](QA_REPORT.md) (Addendum 4, A4-D-1).
+
+It makes no extension-API calls, uses no `eval` and initiates no request of its
+own: wrapping the page's `fetch` only lets it read a request the page already
+sends. The one thing it does with an extension namespace is hold the `chrome` or
+`browser` object from a single capture at the top of the file, to ask whether
+`runtime.id` exists; that probe is how it tells the isolated world from the
+page's, and neither namespace is ever called. Every parse or rewrite step fails
+open: on any error the page gets the original response or the value exactly as it
+assigned it. It is also idempotent — a second evaluation returns before wrapping
+`fetch` again.
+
+**Scope is `/watch` only.** The pruner checks the host and path on every request
+and assignment, not once at boot, so an SPA move takes effect without a reload.
+`/tv`, `tv.youtube.com`, `/embed/` and `/shorts/` are deliberately left alone:
+YouTube drives those players itself, and the ad-filter lists this project
+follows also refuse to touch them. On those surfaces the page-world file is
+inert and only the isolated-world pass runs, with its own per-surface gating
+(no seek on `/tv`, `tv.youtube.com`, `/embed/` or `/shorts/`; no cell marking on
+`/tv`, `tv.youtube.com` or `/embed/`).
+
+**The first-load flag race is deliberate.** The two worlds share the setting
+through the `data-safeblock-adblocking` attribute only, and an absent attribute
+counts as enabled (`adBlockingEnabled()` returns true unless the value is
+exactly `"off"`). `content/youtube.js` publishes the attribute at
+`document_idle`, while `content/page-world.js` runs at `document_start`. On a
+fresh page load the attribute does not exist yet, so the bootstrap player
+response — and any player request sent before `document_idle` — is pruned even
+when the user has ad blocking switched off. Once the attribute says `"off"`,
+later player requests and later `ytInitialPlayerResponse` assignments are left
+untouched. A reload starts the race again because the attribute does not
+survive a new document.
+
+**Firefox before 128 falls back to the isolated world.** Firefox ignores
+`"world": "MAIN"` until version 128, and `manifest.json` still declares
+`browser_specific_settings.gecko.strict_min_version` `113.0`. In the isolated
+world `content/page-world.js` can see the extension's `runtime.id`; it detects
+that with a `runtime.id` probe and returns before patching `fetch` or
+`ytInitialPlayerResponse`. Behaviour on Firefox < 128 is therefore unchanged:
+the isolated-world pass runs, and no player response is rewritten.
+
 ### Video pre-roll ads
 
 A pre-roll is an ad the player plays before the video starts. Where the player
 fetches that ad from its own ad server, it can be blocked at the network layer
-like any other request, so the last 23 rules of `ads_trackers` cover it:
+like any other request, so rules 110-136 of `ads_trackers` cover it:
 
 - **The VAST ad request.** `declarativeNetRequest` cannot parse the player's
   configuration, but a pre-roll needs an ad document first. The two path rules
@@ -51,10 +144,18 @@ like any other request, so the last 23 rules of `ads_trackers` cover it:
   domains has an exact `||domain^` entry in EasyList's adserver list, so the
   list is a copy of published rules rather than a guess about one site; the two
   path rules reproduce entries in uBlock Origin's `uAssets` filters.
+- **Four YouTube ad endpoints.** Rules 133-136 block
+  `||youtube.com/youtubei/v1/player/ad_break`, `||youtube.com/pagead/`,
+  `||youtube.com/get_video_info?*adunit` and
+  `||youtube.com/api/stats/ads?` — the four network blocks AdGuard for Chrome
+  5.6.2.9 ships in its own filter lists (`ADGUARD_REVIEW.md`). The ordinary
+  `/youtubei/v1/player` call next to `ad_break` is not blocked, so playback
+  metadata still loads; the page-world script described above is what removes
+  the ad entries from that response.
 
-Those rules are the only way to reach a pre-roll without a site content script.
-Sites that stitch an ad creative into their own player from the same host and
-path as the video (no separate ad request) need page-level handling instead;
+Those rules are the only way to reach a pre-roll on a site without a content
+script. Sites that stitch an ad creative into their own player from the same host
+and path as the video (no separate ad request) need page-level handling instead;
 that is the gap described under [Limitations](#limitations-and-troubleshooting).
 
 ---
@@ -114,7 +215,7 @@ justifications, the data-usage answers and a pre-submit checklist — as
 copy-paste text, [`store/privacy-policy.md`](store/privacy-policy.md) is the
 policy the listing links to, and [`store/screenshots/`](store/screenshots/) holds
 the two 1280x800 screenshots. The upload artifact is `safeblock-extension.zip`
-(manifest `0.1.3`); rebuild it if a runtime file has changed. The publisher
+(manifest `0.1.4`); rebuild it if a runtime file has changed. The publisher
 contact email and its verification are dashboard-only settings and cannot be
 done from this repository.
 
@@ -136,13 +237,13 @@ The options page is `options/options.html`. The popup does not link to it.
 
 | Toggle | Effect | Default |
 |---|---|---|
-| **Block ads and trackers** (`adBlocking`) | Enables the `ads_trackers` ruleset and starts the YouTube content script. Turning it off disables that ruleset and stops the YouTube script; the adult filter keeps its own state and stays on if it was enabled. | On |
+| **Block ads and trackers** (`adBlocking`) | Enables the `ads_trackers` ruleset and starts the isolated-world YouTube pass (`content/youtube.js`). Turning it off disables that ruleset, stops that pass, and publishes `data-safeblock-adblocking="off"`, which makes `content/page-world.js` inert from then on (an absent flag counts as on); the adult filter keeps its own state and stays on if it was enabled. | On |
 | **Block adult content (opt-in)** (`adultFilter`) | Enables the `adult_filter` ruleset. Turning it on shows a confirmation dialog first; cancelling it reverts the checkbox and stores nothing. | **Off** |
 
 Changes take effect immediately — the extension calls
 `declarativeNetRequest.updateEnabledRulesets()` from the popup/options page, and
-the YouTube script also reacts to the settings change without a page reload.
-Pages already loaded may keep content until refreshed.
+the isolated-world YouTube script also reacts to the settings change without a
+page reload. Pages already loaded may keep content until refreshed.
 
 The adult filter says "known adult domains": it is a domain blocklist. It does
 not inspect page content.
@@ -186,12 +287,13 @@ same settings independently and start or stop themselves.
 
 ```
 manifest.json            MV3 manifest: permissions, rulesets, content scripts, popup/options
-rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-132, priority 1)
+rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-136, priority 1)
 rules/adult_filter.json  Static DNR block list for adult domains (ids 1000-1180, priority 2)
 lib/compat.js            Aliases chrome -> browser so one code path works in both engines
 lib/settings.js          Defaults + getSettings()/setSettings() over browser.storage.local
 lib/rules.js             Maps settings to ruleset enable/disable via updateEnabledRulesets()
-content/youtube.js       YouTube ad skipping, ad-slot hiding and in-feed/promoted card hiding (youtube.com only)
+content/youtube.js       YouTube per-surface ad pass, isolated world (document_idle): skip click, bounded seek, ad-slot and feed-cell hiding
+content/page-world.js    YouTube /watch player-response pruner, page world (world: "MAIN", document_start): deletes adPlacements/playerAds/adSlots
 popup/                   Toolbar popup: popup.html, popup.js, popup.css
 options/                 Options page: options.html, options.js, options.css
 icons/                   icon16.png, icon32.png, icon48.png, icon128.png; tools/make_icons.py regenerates them
@@ -217,7 +319,7 @@ this:
 
 ```json
 {
-  "id": 133,
+  "id": 137,
   "priority": 1,
   "action": { "type": "block" },
   "condition": {
@@ -245,8 +347,8 @@ this:
 
 Conventions used by both files:
 
-- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`132`, so the
-  next free id is `133`); adult `1000` and up (currently `1000`–`1180`, so the
+- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`136`, so the
+  next free id is `137`); adult `1000` and up (currently `1000`–`1180`, so the
   next free id is `1181`). Ids must be unique, and the two ranges must not
   overlap.
 - Anchor a domain filter with the `||domain^` form so it matches the domain and
@@ -255,10 +357,11 @@ Conventions used by both files:
   you need something narrower. Rules 1–109 cover `main_frame`, `sub_frame`,
   `script`, `image`, `xmlhttprequest`, `ping`, `object` and `other`, so
   `navigator.sendBeacon()`/`<a ping>` beacons and `<object>`/`<embed>` loads to a
-  listed domain are blocked as well. Rules 110–132 add `media`, because a video
-  pre-roll creative is fetched as a media request; the older group keeps the
-  resource set it was last reviewed with, so adding `media` there is a separate
-  change.
+  listed domain are blocked as well. Rules 110–136 add `media` except the four
+  YouTube endpoint rules 133–136, which keep the narrower resource set they were
+  reviewed with, because a video pre-roll creative is fetched as a media request;
+  the older group keeps the resource set it was last reviewed with, so adding
+  `media` there is a separate change.
 - A `urlFilter` without `||` is a substring match anywhere in the URL, which is
   how the two `/vast.php?idzone=` rules reach an ad server on any host. Only add
   a path filter when the path is ad-serving by definition, or it blocks ordinary
@@ -300,14 +403,18 @@ Then reload the extension (see below) so the new ruleset is read.
   `ytd-promoted-sparkles-text-search-renderer`, `ytd-search-pyv-renderer`,
   `ytd-companion-slot-renderer`, `ytd-banner-promo-renderer`,
   `ytd-statement-banner-renderer`, `ytd-brand-video-shelf-renderer` and
-  `#masthead-ad`). Hiding only the inner renderer would leave the card's grid
-  cell in place, so the script also walks up to the nearest enclosing tile
-  wrapper (`ytd-rich-item-renderer`, `ytd-rich-section-renderer`,
-  `ytd-rich-grid-media` or `ytd-item-section-renderer`) and tags it with
+  `#masthead-ad`), plus the merch, shopping and product overlays
+  (`#related ytd-merch-shelf-renderer`, `#shopping-timely-shelf`,
+  `yt-overlay-product-sticker` and `.ytp-suggested-action-badge`). Hiding only
+  the inner renderer would leave the card's grid
+  cell in place, so the script also walks up to the nearest feed cell
+  (`ytd-rich-item-renderer`, or the Shorts cell: the `ytd-shorts` wrapper,
+  falling back to the reel) and tags it with
   `safeblock-hidden-tile`, which the same stylesheet hides; the tag is removed
-  again if the tile no longer holds an ad renderer. The walk stops at the first
-  matching tag, so which element is hidden depends on how YouTube nests the ad
-  renderer. A CSS parent selector would be shorter, but `:has()` only shipped
+  again if the cell no longer holds an ad renderer. Multi-item containers
+  (`ytd-rich-section-renderer`, `ytd-item-section-renderer`) are deliberately
+  not marked, so first-party results that share a container with an ad stay
+  visible (N8/DEF-4). A CSS parent selector would be shorter, but `:has()` only shipped
   in Firefox 121 while the manifest allows Firefox 113.0, so a `:has()` rule
   would silently match nothing on Firefox 113–120. A renamed or obfuscated
   renderer silently stops matching, and these are first-party ads served from
@@ -343,13 +450,14 @@ Then reload the extension (see below) so the new ruleset is read.
   instead stitches the ad creative into the same host and path as the video, or
   drives it from a page variable read out of inline script, there is no request
   to block: a domain rule would take the video with it, and `resourceTypes`
-  cannot tell the creative from the content. That case needs a page-level script
-  that runs before the player initialises, i.e. a content script in the page's
-  own JavaScript world. This extension does not ship one: `world: "MAIN"` in a
-  content script needs Chrome 111+ and Firefox 128+, while the manifest supports
-  Firefox 113, and a second content-script entry would change the single
-  YouTube-only script claim in `manifest.json`. Recorded as a follow-up, not
-  implemented.
+  cannot tell the creative from the content. That case needs a script in the
+  page's own JavaScript world. SafeBlock ships exactly one, and only for
+  YouTube: `content/page-world.js` (`"world": "MAIN"`, `document_start`) deletes
+  the ad entries from the player response on `/watch`. Every other site keeps
+  the gap — there is no page-world script outside `youtube.com`. `world: "MAIN"`
+  needs Chrome 111+ and Firefox 128+; on Firefox < 128 the entry falls back to
+  the isolated world and the file returns without patching, even though
+  `manifest.json` still allows Firefox 113.
 - **The blocked request is the ad document, not the ad itself.** When the VAST
   request is blocked the player gets no ad to play; whether it then starts the
   video, shows its own spinner or displays an error is the player's choice, and
@@ -373,15 +481,15 @@ Then reload the extension (see below) so the new ruleset is read.
   `content/youtube.js`, never against live youtube.com. Loading the unpacked
   extension and confirming that a known ad domain is blocked and that a
   sponsored feed tile disappears is still required before release.
-- **The wrapper pass can hide too much or too little.** It marks the
-  nearest tag from its list, and `ytd-item-section-renderer` and
-  `ytd-rich-section-renderer` can also hold ordinary search results or shelves,
-  so a container that mixes an ad with first-party items can be hidden in full.
-  The reverse can happen too: an ad nested inside `ytd-rich-grid-media` stops
-  the walk at that card and leaves the outer `ytd-rich-item-renderer` cell
-  visible. The stub DOM reproduces both mechanisms; whether live YouTube nests
-  ads that way is unverified, and the risk is recorded in
-  [`QA_REPORT.md`](QA_REPORT.md).
+- **The cell wrapper pass is deliberately single-cell.** It marks the nearest
+  `ytd-rich-item-renderer` (or a Shorts cell) and never a multi-item
+  container such as `ytd-rich-section-renderer` or `ytd-item-section-renderer`,
+  because those also hold ordinary search results or shelves and marking one hid
+  first-party items with the ad (N8/DEF-4). The trade-off is that an ad whose
+  only wrapper is such a container has just its own renderer hidden: the cell
+  may remain as a smaller blank space. The stub DOM reproduces the mechanism;
+  whether live YouTube nests ads that way is unverified, and the risk is
+  recorded in [`QA_REPORT.md`](QA_REPORT.md).
 - **Matching is by element name only, with no badge or text heuristic.** A
   renamed or obfuscated renderer is silently missed rather than hidden twice, so
   a new variant has to be added to `HIDE_SELECTORS` (or to the tile wrapper
@@ -424,8 +532,12 @@ python3 tools/check_ad_rules.py
 ```
 
 The first four commands exit `0` and print nothing on success;
-`tools/check_ad_rules.py` prints one `PASS` line per assertion and exits `0` when
-they all hold. Prefer `node --check` over
+`tools/check_ad_rules.py` and `tools/check_store_pack.py` print one `PASS` line
+per assertion and exit `0` when they all hold — `72 checks` and `63 checks`
+respectively on this tree. `tools/check_store_pack.py` derives the rule counts
+and id ranges from the rule files themselves and asserts the two YouTube
+content-script entries, so it tracks the YouTube ruleset growth instead of
+pinning the pre-YouTube numbering. Prefer `node --check` over
 running the files: the scripts expect `browser.storage` and a DOM, so they only
 execute inside the extension.
 

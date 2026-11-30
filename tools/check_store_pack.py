@@ -87,27 +87,41 @@ def main():
     for permission in manifest["permissions"]:
         check("permission %r named" % permission, permission in pack)
     check("no host_permissions in manifest", "host_permissions" not in manifest)
-    check("single content_scripts entry", len(manifest["content_scripts"]) == 1)
-    matches = manifest["content_scripts"][0]["matches"]
+    entries = manifest["content_scripts"]
+    check("two content_scripts entries", len(entries) == 2, "found " + str(len(entries)))
+    matches = entries[0]["matches"]
     check("YouTube match pattern quoted", matches[0] in pack, str(matches))
+    check("both content scripts are YouTube only",
+          all(entry.get("matches") == matches for entry in entries),
+          str([entry.get("matches") for entry in entries]))
     check("ads ruleset declared enabled",
           manifest["declarative_net_request"]["rule_resources"][0]["enabled"] is True)
     check("adult ruleset declared disabled",
           manifest["declarative_net_request"]["rule_resources"][1]["enabled"] is False)
 
-    for name, rules, low, high, priority in (
-            ("ads_trackers.json", ads, 1, 132, 1),
-            ("adult_filter.json", adult, 1000, 1180, 2)):
-        check("%s is %d rules" % (name, len(rules)), len(rules) == high - low + 1,
-              "found " + str(len(rules)))
+    # Bounds and counts come from the file; base only anchors the reserved id
+    # band (ads from 1, adult from 1000), so an out-of-band id still fails.
+    for name, rules, base, priority in (
+            ("ads_trackers.json", ads, 1, 1),
+            ("adult_filter.json", adult, 1000, 2)):
+        ids = [rule["id"] for rule in rules]
+        count = len(ids)
+        low = min(ids) if ids else base
+        high = max(ids) if ids else base - 1
+        check("%s is %d rules" % (name, high - low + 1),
+              count == high - low + 1, "found " + str(count))
+        # The ids must be exactly the contiguous run from the first id to the
+        # last: a duplicate, a gap or an id outside that run breaks the range.
         check("%s ids %d-%d" % (name, low, high),
-              [rule["id"] for rule in rules] == list(range(low, high + 1)))
+              ids == list(range(low, high + 1)))
+        check("%s ids start at %d" % (name, base),
+              count > 0 and low == base, "found " + (str(low) if ids else "no ids"))
         check("%s all block actions" % name,
               {rule["action"]["type"] for rule in rules} == {"block"})
         check("%s priority %d" % (name, priority),
               {rule["priority"] for rule in rules} == {priority})
         check("%s rule count quoted in the pack" % name,
-              "%d rules" % len(rules) in pack)
+              "%d rules" % count in pack)
 
     check("storage keys quoted",
           "adBlocking" in pack and "adultFilter" in pack)

@@ -2410,3 +2410,230 @@ was checked against captures already on disk (§1–§9), not re-measured from s
   **`tkt_3e29adc3-4654-4741-9994-d74d4c43aba8`** (Release Engineer).
 * **No browser test was performed** — §6 stands unchanged: every result in this addendum is a stub-DOM or static
   result, and the real mid-roll flow in Chrome/Firefox is still unverified.
+
+---
+
+## Addendum 4 — 2026-11-30 — AdGuard-derived YouTube batch (G1, G2, G3, G4, G5, G7)
+
+Ticket `tkt_c14c9e7a-39b4-4895-9bf5-7c31820bc73f` (QA Engineer): the writing step of the split of
+`tkt_89d73b62-1f9b-4ab1-8ebc-06a51eba6fc9`. This addendum cites three evidence logs captured earlier the same day
+and re-derives nothing — every command, count and exit code below is copied from one of them.
+
+| log | ticket | scope |
+|---|---|---|
+| `.verify/qa_a4_dom.txt` | `tkt_851ed8c6-6338-407c-8203-13340fad853c` (A4-1) | DOM G2 / G4 / G5 / G7 |
+| `.verify/qa_a4_dnr.txt` | `tkt_4a337f31-466a-491b-b855-9e944c42745d` (A4-2) | DNR G3 + scope / security |
+| `.verify/qa_a4_page_world.txt` | `tkt_6477e899-04c9-4586-b2a3-622d014da455` (A4-3) | page-world G1 |
+
+**No browser test was performed, every result is stub-DOM/static** (§4). Tree measured by the three logs:
+`content/youtube.js` `b0a6fdf17ef2fbb82d3cad644a6fc5eab08aae7e92795b8c26c679348640df53`, `content/page-world.js`
+`98257a49184e7cc54ba271b856bf51461746862a6d0601ff637c19e455b8d9ea`, `manifest.json`
+`91b8a45609b3d7bce4bbd0162ab53dbc19bab32394137236b1f04615dceae337` (version 0.1.3), `rules/ads_trackers.json`
+`1ecd36236127206b7cc7fc53b044f31e92d4419412284aedf009ce7fa2c3b86b` (136 rules).
+
+### 1. Check table
+
+One row per check. Only commands that appear in one of the three logs are quoted; nothing was re-run for this
+addendum. `log` is `file:line` in the cited log (`qa_a4_dom.txt` / `qa_a4_dnr.txt` / `qa_a4_page_world.txt`, all
+under `.verify/`). The one exception is §5, which quotes prior evidence this ticket requires the addendum to cite;
+each item names its own capture and none of it is an A4 result.
+
+| # | check (gap) | command (verbatim) | log | result |
+|---|-------------|--------------------|-----|--------|
+| 1 | G2 cell-only tile hiding; multi-item containers never collapsed (D1, D2/D3, D4, D5) | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:18-28` | **PASS** |
+| 2 | G4 Shorts ad cell + recycled-cell marker pruning (D6, D7, D10b) | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:29-33`, `:45-46` | **PASS** |
+| 3 | G5 merch / shopping / product / suggested-action overlays (D8) | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:34-39` | **PASS** |
+| 4 | G7 per-surface gating: `/tv`, `/embed/`, SPA move to `/watch` (D9, D10, D11) | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:40-48` | **PASS** |
+| 5 | gating off at boot; on / off / on (D12, D13) | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:49-53` | **PASS** |
+| 6 | DOM harness total | `node .verify/qa_a4_dom.js` | `qa_a4_dom.txt:17`, `:55-56` | **PASS** — `13 DOM checks passed`, `exit=0` |
+| 7 | G3 rule shape, video pre-roll list, YouTube network rules, filter matching | `python3 tools/check_ad_rules.py` | `qa_a4_dnr.txt:37`, `:116-117` | **PASS** — `RESULT: all 72 checks passed`, `exit=0` |
+| 8 | G3 static: manifest, rule counts, ids 133–136 resourceTypes, no `main_frame` | `node .verify/qa_a4_static.js` | `qa_a4_dnr.txt:122`, `:153-166` | **PASS** — `18 static checks passed`, `exit=0` |
+| 9 | scope / security S1–S10: permissions, MAIN-world surface, no network / storage, no top-level block | `node .verify/qa_a4_security.js` | `qa_a4_dnr.txt:171`, `:202-203` | **PASS** — `10 security checks passed`, `exit=0` |
+| 10 | independent G3 audit: ids 133–136 must-block / must-not-block + 4 keep-working controls | `python3 - <<'PY'` | `qa_a4_dnr.txt:207-264` | **PASS** — `AUDIT RESULT: PASS (0 problem(s))`, `exit=0` |
+| 11 | G1 fetch, `ytInitialPlayerResponse`, off / absent / on flag, inert surfaces, isolated-world self-disable, fail-open, double evaluation | `node .verify/qa_a4_page_world.js` | `qa_a4_page_world.txt:21-35`, `:38-55` | **PASS** (7 probes) |
+| 12 | G1 XHR path | `node .verify/qa_a4_page_world.js` | `qa_a4_page_world.txt:36-37` | **FAIL** — REAL DEFECT (P2), §3 |
+| 13 | G1 harness total | `node .verify/qa_a4_page_world.js` | `qa_a4_page_world.txt:20`, `:57-59` | **FAIL** — `1 page-world check(s) failed`, `exit=1` |
+| 14 | G1 MAIN-world manifest wiring M1–M6 | `node -e "parse manifest.json and print entries/permissions/top-level keys"` | `qa_a4_page_world.txt:98-103`, `:105-133` | **PASS** |
+| 15 | G1 defect locus: no XHR hook in the pruner | `grep -n "XMLHttpRequest" content/page-world.js` | `qa_a4_page_world.txt:196-197` | **FAIL** — no match, `grep exit 1` |
+
+**Verdict by gap** — one explicit row per gap:
+
+| gap | verdict | evidence rows | note |
+|-----|---------|---------------|------|
+| **G1** page-world player-response pruner | **FAIL (partial)** | 11, 14 PASS; 12, 13, 15 FAIL | fetch, bootstrap assignment, flag, scope, isolation, fail-open and idempotency PASS, and the MAIN-world wiring matches M1–M6; but a player response delivered through `XMLHttpRequest` keeps all four ad keys (P2, §3). |
+| **G2** cell-only tile hiding | **PASS** | 1 | Containers stay visible; only a single `ytd-rich-item-renderer` cell is collapsed. D5 records that a first-party card sharing that exact cell is hidden with it — accepted consequence, not a defect (`qa_a4_dom.txt:26-28`). |
+| **G3** YouTube ad-endpoint DNR rules | **PASS** | 7, 8, 9, 10 | 136 rules, ids 133–136 present with the specified resource types, none covers `main_frame`; the audit's keep-working controls (watch page, `youtubei/v1/player`, `get_video_info` without `adunit`, `youtube.com.evil.example`) all stay allowed, and the matcher is non-vacuous on rule 110. |
+| **G4** Shorts ad cell | **PASS** | 2 | Ad reel cell hidden, organic reel untouched, recycled cell unmarked. The "playback advances without an ad segment" half is UNVERIFIED (§4). |
+| **G5** merch / shopping / product overlays | **PASS** | 3 | Related merch shelf, shopping shelf, product sticker and suggested-action badge hidden; `.ytp-ad-module`, skip button and watch-metadata merch shelf stay visible. |
+| **G7** per-surface gating | **PASS** | 4, 5 | `/tv` and `/embed/`: 0 markers, 0 seeks; `/tv` → `/watch` restores full behaviour. The `/shorts` no-seek gate and the `tv.youtube.com` host branch are UNVERIFIED (§4). |
+
+Scripted totals across the three logs: **127 checks, 126 PASS, 1 FAIL** (13 DOM + 72 DNR + 18 static + 10 security +
+14 page-world = 127); the independent G3 audit is a separate PASS (0 problems).
+
+### 2. Key output, verbatim, with exit codes
+
+`node .verify/qa_a4_dom.js` — `exit=0` (`qa_a4_dom.txt:17`, tail `:55-56`):
+
+```
+13 DOM checks passed
+exit=0
+```
+
+`python3 tools/check_ad_rules.py` — `exit=0` (`qa_a4_dnr.txt:37`, `:116-117`):
+
+```
+RESULT: all 72 checks passed
+exit=0
+```
+
+`node .verify/qa_a4_static.js` — `exit=0` (`qa_a4_dnr.txt:122`, `:153-166`); the G3 rows that carry the G3 verdict:
+
+```
+INFO id 133 ||youtube.com/youtubei/v1/player/ad_break -> ["xmlhttprequest","ping","other"]
+INFO id 134 ||youtube.com/pagead/ -> ["sub_frame","script","image","xmlhttprequest","ping","object","other"]
+INFO id 135 ||youtube.com/get_video_info?*adunit -> ["xmlhttprequest","ping","other"]
+INFO id 136 ||youtube.com/api/stats/ads? -> ["xmlhttprequest","ping","other"]
+PASS rules: the four G3 urlFilters exist with the specified resourceTypes
+INFO main_frame covered by G3 rules: none
+PASS rules: no G3 rule covers main_frame
+18 static checks passed
+exit=0
+```
+
+`node .verify/qa_a4_security.js` — `exit=0` (`qa_a4_dnr.txt:171`, `:202-203`):
+
+```
+10 security checks passed
+exit=0
+```
+
+Independent G3 audit, `python3 - <<'PY'` — `exit=0` (`qa_a4_dnr.txt:207-264`):
+
+```
+AUDIT RESULT: PASS (0 problem(s))
+```
+
+…with one keep-working control (`qa_a4_dnr.txt:227-228`):
+
+```
+  watch page OK     https://www.youtube.com/watch?v=dQw4w9WgXcQ
+          request type=main_frame -> ALLOWED (no rule matches for main_frame); matching rules=none
+```
+
+…and the non-vacuity check (`qa_a4_dnr.txt:244-246`):
+
+```
+  tracker OK     https://ads.exoclick.com/ads.js
+          request type=script -> BLOCKED; matching rules=[110]
+          matched filters=['||exoclick.com^']
+```
+
+`node .verify/qa_a4_page_world.js` — `exit=1` (`qa_a4_page_world.txt:20`, `:36-37`, `:57-59`):
+
+```
+INFO XHR status=200 ad keys left=["adPlacements","playerAds","adSlots","playerResponse.adPlacements"] responseText length=448
+FAIL XHR: a player response delivered through XMLHttpRequest is pruned too - XHR response still carries ["adPlacements","playerAds","adSlots","playerResponse.adPlacements"]
+```
+
+```
+1 page-world check(s) failed
+  - XHR: a player response delivered through XMLHttpRequest is pruned too: XHR response still carries ["adPlacements","playerAds","adSlots","playerResponse.adPlacements"]
+exit=1
+```
+
+The G1 wiring the same run re-derived from `manifest.json` (`qa_a4_page_world.txt:98-103`, verdict `:133`):
+
+```
+content_scripts entries: 2
+entry 0: {"matches":["*://*.youtube.com/*"],"js":["lib/compat.js","lib/settings.js","content/youtube.js"],"run_at":"document_idle"}
+entry 1: {"matches":["*://*.youtube.com/*"],"js":["content/page-world.js"],"run_at":"document_start","world":"MAIN"}
+permissions: ["declarativeNetRequest","storage"]
+```
+
+### 3. Defect list
+
+Taken from the A4-1..A4-3 triage. Exactly one REAL DEFECT was triaged; everything else that was red is labelled
+STALE and is not a product defect.
+
+| id | severity | file:line | finding | triage source |
+|----|----------|-----------|---------|---------------|
+| A4-D-1 | **P2** (coverage gap) | `content/page-world.js:371-404` (`patchFetch()`; the only hook is installed at `:400 scope.fetch = wrapped`; entry points `:454-455`), no `XMLHttpRequest` hook anywhere | **REAL DEFECT.** A `/youtubei/v1/player` response delivered through `XMLHttpRequest` reaches the page with `adPlacements`, `playerAds`, `adSlots` and `playerResponse.adPlacements` intact. G1's contract (ADGUARD_REVIEW.md:42, :85-86) covers the player response the page reads, not fetch specifically, and AdGuard prunes both paths. The fake XHR is faithful, so the assertion was not relaxed. Fix direction (not applied): wrap `XMLHttpRequest.prototype.send` like `patchFetch()` and rewrite `responseText` for `/youtubei/v1/player` on `/watch` only. Not fixed and not ticketed — QA's hard limits for A4-3/A4-4. | `qa_a4_page_world.txt:195-231` |
+
+Stale rows triaged in A4 (explicitly **not** defects, not re-cited as evidence):
+
+| row | label | where |
+|-----|-------|-------|
+| `check_resource_types.js` "rule 133 is missing resourceType main_frame" | **STALE CHECKER** — G3 requires the opposite (no YouTube rule may cover `main_frame`); the checker was corrected before this run and `.verify/qa_a4_security.js` S8 re-confirms none of ids 133–136 covers `main_frame`. | `qa_a4_dnr.txt:275-302` |
+| `qa_manifest_rules.js` version 0.1.2 / rule-count 136 / "manifest structure differs from HEAD only in version"; `qa_manifest.py` "unexpected manifest additions" | **STALE (superseding decision)** — 0.1.2 pinned the previous release; the second `content_scripts` entry is the intentional G1 wiring. | `qa_a4_dnr.txt:304-324` |
+| `dev_container_probe.js` P2, `dev_youtube_tile.js` (a3)/(c)/(h), `qa_tiles_dom.js` (4 rows), `qa_tiles_section_probe.js` N4, `qa_midroll_ad.js` I11, `qa_tiles_static.js` `TILE_CONTAINER_TAGS` / `FIRST_PARTY_CONTENT_SELECTOR` rows | **STALE** — all encode the pre-cell-only / pre-G5 design. | `qa_a4_dom.txt:95-148` |
+
+No other defects found.
+
+### 4. Scope and limits
+
+* **No browser test was performed, every result is stub-DOM/static.** All DOM results come from `node:vm` with QA's
+  stub DOM and a hand-built YouTube tree (`qa_a4_dom.txt:151-165`); DNR matching is simulated, not evaluated by
+  `chrome.declarativeNetRequest` (`qa_a4_dnr.txt:381-386`); the pruner runs in a `node:vm` page world with a fake
+  fetch/XHR/document, not against real YouTube traffic (`qa_a4_page_world.txt:243-252`).
+* **sha256 / git-status proof that QA changed no product file.** Each log snapshots the product files before *and*
+  after its run, and the pair is identical:
+
+  | file | sha256 (identical before → after) | log |
+  |---|---|---|
+  | `content/youtube.js` | `b0a6fdf17ef2fbb82d3cad644a6fc5eab08aae7e92795b8c26c679348640df53` | `qa_a4_dom.txt:7-8` vs `:168-179` |
+  | `manifest.json` | `91b8a45609b3d7bce4bbd0162ab53dbc19bab32394137236b1f04615dceae337` | `qa_a4_dnr.txt:12` vs `:400`, `:423-425`; `qa_a4_page_world.txt:12` vs `:257-262` |
+  | `content/page-world.js` | `98257a49184e7cc54ba271b856bf51461746862a6d0601ff637c19e455b8d9ea` | `qa_a4_dnr.txt:30`; `qa_a4_page_world.txt:11` vs `:256`, `:262` |
+  | `rules/ads_trackers.json` | `1ecd36236127206b7cc7fc53b044f31e92d4419412284aedf009ce7fa2c3b86b` | `qa_a4_dnr.txt:11` vs `:399`, `:424` |
+
+  `git status --porcelain` is the same eleven lines before and after (`qa_a4_dnr.txt:14-25` vs `:402-413`;
+  `qa_a4_dom.txt:9-13` vs `:170-179`; `qa_a4_page_world.txt:262-263` "sha256 pair unchanged vs step 1: YES /
+  git status --porcelain content/ manifest.json unchanged vs step 1: YES"). `.verify/` is git-ignored
+  (`.gitignore:13`), so no QA harness or log can appear there; the eleven lines are the Developer / Technical-Writer
+  batch, not QA edits. This writing ticket's only write is `QA_REPORT.md`; its closing `git status --porcelain` shows
+  those same eleven lines plus ` M QA_REPORT.md` and nothing else — no file under `content/`, `lib/`, `manifest.json`,
+  `rules/`, `tools/`, `README.md` or `store/` was changed by A4-4.
+* **Harness repair / assertion weakening.** No harness was repaired in any of the three runs and no assertion was
+  relaxed: A4-1 records that it did not exit 2, edited nothing and noted harness hashes as integrity proof
+  (`qa_a4_dom.txt:64-68`); A4-2's only write was its log, and the two harness edits visible before its run are
+  disclosed and narrower/stricter — the all-types requirement is kept for every non-YouTube rule and the manifest
+  allow-list grew by exactly the G1 entry, with no check deleted, loosened or skipped (`qa_a4_dnr.txt:326-343`);
+  A4-3 ran `exit=1` (not 2), had no `HARNESS ERROR`, made no repair and kept the XHR assertion as written
+  (`qa_a4_page_world.txt:234-235`).
+* **UNVERIFIED (stated, not filled in):** G7 `/shorts` no-seek gate — the fixture has no `<video>`, so `seekWrites`
+  cannot be observed (`qa_a4_dom.txt:153-155`); G7 `tv.youtube.com` host branch — only pathname `/tv` was exercised
+  (`:156-158`); G4 "playback advances without an ad segment" — needs a live player (`:159-160`); per-surface absence
+  of console calls / stylesheet / skip click — recorded, not asserted (`:161-163`); the A4-D-1 XHR defect was
+  demonstrated on a simulated, faithful XHR, not a captured request (`qa_a4_page_world.txt:247-249`); real YouTube
+  behaviour, SPA timing and the first-load flag race in Chrome/Firefox (`:250-252`); rule 134's 7 resource types with
+  no media is recorded as an observation, not a defect (`qa_a4_dnr.txt:391-393`).
+
+### 5. Open issues (cited, not fixed)
+
+1. **Docs defect `tkt_7240fecd-cc84-45f1-bfed-4608d6a8527a` (P1, docs, Technical Writer) — still open.**
+   `README.md:513-516` still claims `tools/check_store_pack.py` "currently prints two `FAIL` lines" and rejects the
+   shipped 136-rule file. Already verified independently in `tkt_ced85fa8-a0a9-4c01-a8dc-f27dc15ca908` (the G1c-3
+   docs verification, `done`) / `.verify/qa_g1c_docs.txt` — §1 (the checker exits `0` with
+   `RESULT: all 63 checks passed`), §2 sweep S2 (the two stale hits at `README.md:513,515`) and §8
+   `DEF-G1C-3-1` (expected vs actual, fix direction, owner). It is not re-verified here and not fixed here; the
+   paragraph was re-read for this addendum at the same lines and is unchanged.
+2. **Stale packaged artifacts — rebuild gated on this addendum.** `python3 .verify/qa_tiles_artifacts.py` reports
+   `RESULT: STALE -> zip content/youtube.js is stale; bundle refs/heads/main d4738f6 predates the change`, `exit=0`
+   (capture: `.verify/qa_a4_baseline.txt`, the A4 kickoff baseline at 20:43 on 2026-11-30, lines 788-802; not re-run
+   by A4-4). Measured there: zip `content/youtube.js` sha256 `16332677…` versus source `b0a6fdf1…`, mismatching
+   entries `['content/youtube.js', 'manifest.json', 'rules/ads_trackers.json']`; bundle `refs/heads/main` `d4738f6`.
+   The rebuild is owned by **`tkt_ecaf65b3-7cc8-4b9b-8918-160f4a30238a`** (Release Engineer), which must not start
+   until this addendum reads PASS or PASS WITH ISSUES — it now reads PASS WITH ISSUES (§6), with A4-D-1 still open.
+3. **A4-D-1 (G1 XHR, P2) has no ticket yet.** A4-3 recorded it and stopped at the "no ticket" hard limit; A4-4 has
+   the same limit. It needs a Developer ticket carrying the reproduction from `qa_a4_page_world.txt:206-231` before
+   G1 can read PASS.
+
+### 6. Overall verdict
+
+**PASS WITH ISSUES.** Across the three A4 logs, 126 of 127 scripted checks pass (`node .verify/qa_a4_dom.js`
+`exit=0`, 13/13; `python3 tools/check_ad_rules.py` `exit=0`, 72/72; `node .verify/qa_a4_static.js` `exit=0`, 18/18;
+`node .verify/qa_a4_security.js` `exit=0`, 10/10; `node .verify/qa_a4_page_world.js` `exit=1`, 13/14), the
+independent G3 audit passes with 0 problems, and G1's MAIN-world manifest wiring matches M1–M6. **G2, G3, G4, G5 and
+G7 pass; G1 fails in part**: a player response delivered through `XMLHttpRequest` is not pruned (A4-D-1, P2,
+`content/page-world.js:371-404`). That single REAL DEFECT, plus the two documented unverified sub-cases for G7 and
+the live-playback half of G4, is why this is not a clean PASS. The release gate for `tkt_ecaf65b3` is met by this
+verdict; packaging must still be rebuilt (§5.2) and the G1 XHR gap decided before shipping.
