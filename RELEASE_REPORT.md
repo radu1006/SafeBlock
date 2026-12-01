@@ -516,3 +516,138 @@ re-packing `331517e` with the same recipe reproduces the old archive byte-for-by
 about the build moved. `python3 .verify/qa_tiles_artifacts.py` prints `RESULT: MATCH` (it printed `STALE` before).
 Both artifacts are untracked by design, so only this paragraph and QA's addendum were committed; **nothing was
 pushed** (§9.5's no-push rule holds), and no source, rule or icon file was touched.
+
+---
+
+## 11. Addendum — zip and bundle rebuilt for the G1 XHR fix (2026-12-01)
+
+Task: "Build the latest version" (release). Source change: developer ticket `tkt_5b03b70f`, the
+`XMLHttpRequest` half of the G1 coverage gap recorded as QA defect **A4-D-1 (P2)** in `QA_REPORT.md`
+(Addendum 4, §3). QA has **not** yet written its verdict for that change; §11.6 states exactly what is and
+is not proven below.
+
+Base: `66b3c97` (0.1.4 release + bundle rebuild). `origin/main` is `6eac12f`; local `main` was three
+commits ahead before this ticket and is six ahead after it. **Nothing was pushed** (§9.5's no-push rule
+holds): no branch, tag or PR was created and no remote history was touched.
+
+### 11.1 Commits
+
+| Commit | Subject | Files |
+|---|---|---|
+| `91c5160` | Prune player responses delivered through XMLHttpRequest (G1 / A4-D-1) | `content/page-world.js` (+221/−5) |
+| `d1c6bed` | Rebuild safeblock-extension.zip for the G1 XHR fix | `safeblock-extension.zip` |
+| `185cecf` | Rebuild safeblock-main.bundle from the 0.1.4 + G1 XHR tree | `safeblock-main.bundle` |
+| this commit | Record the G1 XHR artifact rebuild in the release report | `RELEASE_REPORT.md` |
+
+`91c5160` is the developer's working-tree change, committed **as-is**: this ticket edited no source, rule,
+icon, manifest or store file. The bundle was cut after the zip commit on purpose, so the archive inside the
+bundle is the rebuilt one rather than the stale 25,710-byte file.
+
+### 11.2 Artifact A — `safeblock-extension.zip`
+
+| Field | Previous (stale) | Rebuilt (2026-12-01) |
+|---|---|---|
+| Size | 25,710 bytes | **27,447 bytes** |
+| SHA-256 | `1836f8269a9b4df4dbcb893ead33fdb93cb48053e0097b5ccd7d3815e296d15d` | **`895b4fdb9215aa305a7a908db73b7f27462537970bb556e8fa1123b4d312c056`** |
+| Files in archive | 18 | 18 (same list) |
+| `manifest.json` at zip root | 0.1.4, `c401e71f…` | 0.1.4, `c401e71f…` (unchanged, byte-identical to the tree) |
+| `content/page-world.js` | fetch-only | **`4cf0cf1673a1544bb9f1d0000957c080219b59274c042c9b8d128a2bf19c2add`** (fetch + XHR) |
+| Zip integrity (`testzip()`) | clean | clean |
+| Directory / absolute / `./` / `..` entries | none | none |
+| Tracked by git | yes (`*.zip` in `.gitignore`, file tracked since `d4738f6`) | yes |
+
+Recipe unchanged (deterministic): the 18 runtime files, sorted by path, `manifest.json` at the archive
+root, no directory entries, `ZIP_DEFLATED`, fixed timestamp `2026-11-21 00:00:00`, mode 0644:
+
+```
+python3 tmp/build_zip.py /home/agentroost/safeblock /home/agentroost/safeblock/safeblock-extension.zip
+```
+
+`content/page-world.js` is the only entry that differs from the previous archive; the other 17 are
+byte-identical to both the previous archive and the working tree.
+
+### 11.3 Artifact B — `safeblock-main.bundle`
+
+| Field | Previous (stale) | Rebuilt (2026-12-01) |
+|---|---|---|
+| Size | 1,133,546 bytes | **2,126,580 bytes** |
+| SHA-256 | `1790e0d84c4685a38cae29ea01ad8072cffd003aa60fe6cd041b562f762153cc` | **`d70696a69f4e86a383e567909b0d55b95d8deaccc0911860d4deafcd5adbdbb4`** |
+| `refs/heads/main` | `2a221ed` | **`d1c6beda29019f631839d8a5e1da13fa82142abb`** |
+| Bundle integrity | complete history | **`git bundle verify`: okay, records a complete history (sha1), one ref** |
+
+Cut with `git bundle create safeblock-main.bundle refs/heads/main` at `d1c6bed`. Cloning the bundle
+reproduces the tree byte-for-byte: `content/page-world.js` `4cf0cf16…`, `manifest.json` `c401e71f…`
+(0.1.4), `safeblock-extension.zip` 27,447 bytes / `895b4fdb…` — the rebuilt archive, not the stale one.
+This commit (`185cecf`) and the report commit follow the cut and are therefore not inside the bundle; a
+bundle cannot name the commit that adds it. `git bundle list-heads safeblock-main.bundle` is authoritative
+for the ref.
+
+### 11.4 Verification performed
+
+| Check | Command | Observed |
+|---|---|---|
+| JSON syntax (manifest + both rulesets) | `python3 -m json.tool` ×3 | exit 0, no output |
+| JS syntax, every shipped script (7 files) | `node --check lib/*.js content/*.js popup/*.js options/*.js` | 7/7 exit 0 |
+| Store pack vs manifest/rules/settings | `python3 tools/check_store_pack.py` | `RESULT: all 63 checks passed`, exit 0 |
+| Rule-list shape and URL matching | `python3 tools/check_ad_rules.py` | `RESULT: all 72 checks passed`, exit 0 |
+| Manifest/world wiring, scope, resource types, AMO fields, feed selectors | `node .verify/check_scope.js`, `check_resource_types.js`, `check_amo_manifest.js`, `check_youtube_feed.js` | 8/8, 12/12, 6/6, 9/9 PASS, all exit 0 |
+| QA's page-world harness (the one that was red on XHR) | `node .verify/qa_a4_page_world.js` | 14/14 PASS, exit 0 — `PASS XHR: a player response delivered through XMLHttpRequest is pruned too` |
+| Developer XHR harness | `node .verify/dev_a4d1_xhr.js` | 13/13 PASS, exit 0 (sync, async, relative URL, `responseType` text/json/blob/arraybuffer, non-2xx, unparsable, flag off, frozen prototype, double evaluation) |
+| Neighbouring page-world harness | `node .verify/dev_page_world.js` | 8/8 PASS, exit 0 |
+| Neighbouring YouTube DOM harness | `node .verify/qa_a4_dom.js` | 13/13 PASS, exit 0 |
+| Zip: entry set, ordering, timestamps, modes, per-entry bytes | Python `zipfile` + `sha256` scan | 18/18 entries byte-identical to the tree; sorted; fixed timestamp/mode on every entry |
+| Zip rebuild reproducibility | second `python3 tmp/build_zip.py` run | identical bytes (`895b4fdb…`) |
+| Negative control — previous zip | re-pack `66b3c97` with the same recipe | reproduces the old artifact exactly (25,710 B, `1836f826…`), so only `content/page-world.js` moved |
+| Bundle verify + payload | `git bundle verify`, `git init` + `git fetch <bundle>` then `git show`/`cat-file` | okay/complete; page-world, manifest and zip in the payload identical to the tree |
+| Negative control — previous bundle | re-cut `refs/heads/main` at `2a221ed` in a scratch clone | reproduces the old artifact exactly (1,133,546 B, `1790e0d8…`), so the recipe and recorded hash are correct |
+
+### 11.5 Checks that are red — stated, not hidden
+
+Three QA/TE-owned harnesses still fail after the change. They assert the **absence of the literal token**
+`XMLHttpRequest`, which the new contract requires the file to wrap; they do not test whether the file
+initiates a request (it never does: it reads the constructor at `content/page-world.js:551` and passes the
+page's own `open`/`send` through — no `new XMLHttpRequest`, no call into `open`/`send` with its own
+arguments):
+
+| Harness | Result | Failing assertion |
+|---|---|---|
+| `node .verify/qa_a4_static.js` | exit 1, 1 failed | `page-world.js: no remote URL and no request to a non-youtube origin - page-world initiates XMLHttpRequest` |
+| `node .verify/qa_a4_security.js` | exit 1, 1 failed | `S4 no page data leaves the page ... - page-world uses a network primitive` |
+| `node .verify/te_g1_page_world.js` | exit 1, 1 failed | `S5 content/page-world.js does not initiate XMLHttpRequest -- XMLHttpRequest found at line 551` |
+
+All three are under `.verify/` (QA/TE-owned and git-ignored) and were **not** edited by this ticket. They
+need a QA/TE update that distinguishes "mentions" from "initiates" before G1 can be read as fully green on
+those harnesses.
+
+### 11.6 Residual risks and open items
+
+* **QA verdict pending.** `QA_REPORT.md` Addendum 4 still records A4-D-1 as an open REAL DEFECT and §6 G1
+  as "fails in part". That is stale against this tree, but it must be re-verified and re-worded by QA —
+  this ticket does not declare the defect closed on QA's behalf. Evidence handed over: QA's own harness now
+  passes 14/14, including the XHR assertion that was its only red check.
+* **`README.md` is stale and was not edited.** `README.md:83-86` and the "Video pre-roll ads" limits section
+  still say a player response delivered through `XMLHttpRequest` is not rewritten, and `README.md:11`/`:218`
+  still quote `0.1.4`. Documentation is the docs owner's change; it should land before any store submission.
+* **Manifest version not bumped.** The fix ships under `0.1.4`, which was never published to a store. A bump
+  to `0.1.5` is a product decision; `tools/check_store_pack.py` asserts the manifest version against
+  `store/listing.md`, so a bump must be accompanied by the store pack.
+* **Tracked-bundle growth (release-process defect, new).** Both artifacts are tracked in git (`git ls-files`:
+  zip since `d4738f6`, bundle since `d5deeb5`), which contradicts §1, §8.5, §9 and §10's "untracked by
+  design". A bundle of `main` contains every object reachable from `main`, including the previously committed
+  bundle, so it grew 159,339 → 1,133,546 → 2,126,580 bytes over three rebuilds and each further rebuild adds
+  its own size to history. Recommendation: `git rm --cached safeblock-main.bundle` (the file stays on disk,
+  history is unchanged) or stop committing bundles, otherwise the repository grows roughly linearly per
+  release. Not changed here: distribution policy is not this ticket's call.
+* **Browser smoke test still unexecuted** (§5, `tkt_900cdd95`): no Chrome or Firefox binary in this
+  environment. The XHR rewrite is proven only against stubs and a simulated XHR, never live YouTube traffic.
+* **No push.** `origin/main` remains `6eac12f`; local `main` is six commits ahead.
+
+### 11.7 Rollback
+
+* **Artifact A:** rebuild from `66b3c97` with the unchanged recipe → `1836f826…`, 25,710 bytes (reproduced
+  during this ticket).
+* **Artifact B:** re-cut `refs/heads/main` at `2a221ed` → `1790e0d8…`, 1,133,546 bytes (reproduced during
+  this ticket).
+* **Source:** `git revert 91c5160` restores the fetch-only script; the change is self-contained in
+  `content/page-world.js` and no other file depends on it.
+* **Nothing published:** no remote state, branch or PR exists to undo.
