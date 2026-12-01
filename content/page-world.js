@@ -10,6 +10,9 @@
 //   - the JSON body of a fetch request to /youtubei/v1/player loses
 //     `adPlacements`, `playerAds` and `adSlots` (also when they sit under a
 //     nested `playerResponse` object);
+//   - a player response delivered through XMLHttpRequest loses the same keys:
+//     the instance's `responseText` is pruned on read, so the page's own `load`
+//     handler and a synchronous `send()` return both see the pruned body;
 //   - the page's own `window.ytInitialPlayerResponse = {...}` assignment is
 //     pruned through an accessor, so the bootstrap response never carries them.
 //
@@ -33,7 +36,8 @@
 //   - Fail open: every parse/rewrite step is guarded. On any error the original
 //     response, or the value exactly as the page assigned it, is used.
 //   - Idempotent: a marker on the page's global stops a second evaluation
-//     before it wraps fetch again or replaces the accessor.
+//     before it wraps fetch or XMLHttpRequest `send` again or replaces the
+//     accessor.
 //   - No extension API, no eval, no remote code. In the isolated world - where
 //     Firefox < 128 runs this entry because it ignores `world: "MAIN"`, and
 //     where Chrome runs it if the entry is ever injected the wrong way -
@@ -42,6 +46,7 @@
 
 (function () {
   const MARKER = "__safeblockPageWorld";
+  const XHR_SEND_MARKER = "__safeblockXhrSend";
   // Must match AD_BLOCKING_ATTR in content/youtube.js.
   const SETTING_ATTR = "data-safeblock-adblocking";
   const INITIAL_RESPONSE_KEY = "ytInitialPlayerResponse";
@@ -105,6 +110,16 @@
     ResponseCtor = typeof scope.Response === "function" ? scope.Response : null;
   } catch (error) {
     ResponseCtor = null;
+  }
+
+  // URL per in-flight XMLHttpRequest. `send()` does not carry the URL, so the
+  // `open()` wrapper records it here; the WeakMap lets the request and its
+  // record be collected together and never holds a body or a header.
+  let xhrRequests = null;
+  try {
+    xhrRequests = typeof WeakMap === "function" ? new WeakMap() : null;
+  } catch (error) {
+    xhrRequests = null;
   }
 
   function inExtensionWorld() {
@@ -296,12 +311,15 @@
     return changed;
   }
 
-  function rewriteBody(text, response) {
+  // Shared by the fetch body rewrite and the XMLHttpRequest `responseText`
+  // rewrite so the two network paths can never drift apart. Returns the new
+  // text, or null when the body was unparsable or carried no ad keys.
+  function pruneText(text) {
     let parsed = null;
     try {
       parsed = jsonParse(text);
     } catch (error) {
-      return response;
+      return null;
     }
     let changed = false;
     try {
@@ -310,12 +328,24 @@
       changed = false;
     }
     if (!changed) {
-      return response;
+      return null;
     }
+    try {
+      const body = jsonStringify(parsed);
+      return typeof body === "string" ? body : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function rewriteBody(text, response) {
     let body = null;
     try {
-      body = jsonStringify(parsed);
+      body = pruneText(text);
     } catch (error) {
+      return response;
+    }
+    if (body === null) {
       return response;
     }
     try {
@@ -403,6 +433,191 @@
     }
   }
 
+  // `responseText` exists only for the text response types; a "json", "blob" or
+  // "arraybuffer" body is read through `response` and is left alone. A missing
+  // type counts as "".
+  function isTextXhr(xhr) {
+    try {
+      const type = xhr.responseType;
+      return type === undefined || type === null ||
+        type === "" || type === "text";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function isOkStatus(xhr) {
+    try {
+      const status = xhr.status;
+      return typeof status === "number" && status >= 200 && status <= 299;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Give this request an own `responseText` accessor that prunes the ad keys on
+  // read. Pruning on read rather than in a `load` listener is deliberate: a
+  // listener registered from `send()` runs after the ones the page registered
+  // before calling it, so the page's handler would still see the ad keys, and a
+  // synchronous request fires no `load` at all. The accessor covers both cases
+  // and is also the only way to change `responseText`, a read-only property on
+  // a real XMLHttpRequest.
+  function guardResponseText(xhr) {
+    let read = null;
+    let write = null;
+    try {
+      const own = Object.getOwnPropertyDescriptor(xhr, "responseText");
+      if (own && typeof own.get === "function") {
+        read = function () { return own.get.call(xhr); };
+      } else if (own) {
+        // A plain value property (a minimal page stub): keep the value in a
+        // slot the setter can update, so the engine's write still lands.
+        let held = own.value;
+        read = function () { return held; };
+        write = function (value) { held = value; };
+      } else {
+        // A real XMLHttpRequest exposes responseText through its prototype.
+        const proto = Object.getPrototypeOf(xhr);
+        const descriptor = proto &&
+          Object.getOwnPropertyDescriptor(proto, "responseText");
+        if (descriptor && typeof descriptor.get === "function") {
+          read = function () { return descriptor.get.call(xhr); };
+        }
+      }
+    } catch (error) {
+      read = null;
+    }
+    if (!read) {
+      return;
+    }
+
+    let cachedText = null;
+    let cachedValue = null;
+    let cached = false;
+    try {
+      Object.defineProperty(xhr, "responseText", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          let text = null;
+          try {
+            text = read();
+          } catch (error) {
+            return "";
+          }
+          if (typeof text !== "string") {
+            return text;
+          }
+          if (cached && text === cachedText) {
+            return cachedValue;
+          }
+          let value = text;
+          try {
+            if (isOkStatus(xhr)) {
+              const pruned = pruneText(text);
+              if (pruned !== null) {
+                value = pruned;
+              }
+            }
+          } catch (error) {
+            value = text;
+          }
+          cachedText = text;
+          cachedValue = value;
+          cached = true;
+          return value;
+        },
+        set: function (value) {
+          cached = false;
+          if (write) {
+            write(value);
+          }
+        }
+      });
+    } catch (error) {
+      // Fail open: the page reads whatever the engine left there.
+    }
+  }
+
+  // The XHR half of the player-response rewrite. `send()` does not carry the
+  // URL, so `open()` records it; the surface, the host and the adBlocking flag
+  // are all checked through shouldRewrite(), exactly like the fetch path. A
+  // request our `open()` never saw is left alone.
+  function patchXhr() {
+    let proto = null;
+    let originalOpen = null;
+    let originalSend = null;
+    try {
+      const ctor = scope.XMLHttpRequest;
+      proto = ctor && ctor.prototype ? ctor.prototype : null;
+      originalOpen = proto ? proto.open : null;
+      originalSend = proto ? proto.send : null;
+    } catch (error) {
+      return;
+    }
+    if (typeof originalOpen !== "function" ||
+        typeof originalSend !== "function") {
+      return;
+    }
+    try {
+      if (originalSend[XHR_SEND_MARKER] === true) {
+        return;
+      }
+    } catch (error) {
+      // An unreadable marker still leaves one guarded wrap below.
+    }
+
+    const open = function (method, url) {
+      try {
+        if (xhrRequests) {
+          xhrRequests.set(this, { url: requestUrl(url) });
+        }
+      } catch (error) {
+        // Untracked request: the send wrapper leaves it alone.
+      }
+      return originalOpen.apply(this, arguments);
+    };
+
+    const send = function () {
+      let tracked = null;
+      try {
+        tracked = xhrRequests ? xhrRequests.get(this) : null;
+      } catch (error) {
+        tracked = null;
+      }
+      if (tracked) {
+        try {
+          if (isTextXhr(this) && shouldRewrite(tracked.url)) {
+            guardResponseText(this);
+          }
+        } catch (error) {
+          // Fail open: the page reads the response exactly as the engine
+          // wrote it.
+        }
+      }
+      return originalSend.apply(this, arguments);
+    };
+
+    try {
+      Object.defineProperty(send, XHR_SEND_MARKER, { value: true });
+    } catch (error) {
+      // Only the double-evaluation guard is lost; the scope marker normally
+      // stops a second evaluation before it gets here.
+    }
+
+    try {
+      proto.open = open;
+    } catch (error) {
+      // Without URL tracking the rewrite cannot be scoped; leave XHR alone.
+      return;
+    }
+    try {
+      proto.send = send;
+    } catch (error) {
+      // A locked `send` leaves the page's XMLHttpRequest untouched.
+    }
+  }
+
   // Prune the page's bootstrap assignment. The accessor keeps the value the
   // page reads and prunes it on write; a value that is already present (a late
   // injection) is pruned once instead of being refused.
@@ -453,4 +668,5 @@
 
   guardPlayerResponse();
   patchFetch();
+  patchXhr();
 })();
