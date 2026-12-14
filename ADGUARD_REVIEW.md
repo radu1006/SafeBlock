@@ -204,3 +204,430 @@ exists in `rules/ads_trackers.json` (0 YouTube rules out of 132). (2) and (3) ar
 inside SafeBlock's MV3/no-background/no-`<all_urls>` constraints; (1) is reachable only by adding a
 bundled MAIN-world script plus a `scripting`/`userScripts` permission and `document_start` injection,
 i.e. it is feasible but is a scope decision, not a selector fix.
+
+## 9. Beyond YouTube — gap check for the rest of AdGuard's blocking (WG-1)
+
+> **Status note after WG-2 (shipped tree).** The findings in §1–§8 and the WG-1 snapshot in
+> §9.1–§9.2 record the tree at their capture and are kept as the historical record. Since then
+> WG-2 extended `rules/ads_trackers.json` from 136 to **157 rules** (ids 1–157; still all
+> `action.type: block`, priority 1, `urlFilter` + `resourceTypes` only, with no allow, redirect,
+> removeparam or domain scoping): rules 137–151 are 15 YouTube-family tracking-endpoint blocks
+> (`xmlhttprequest`/`ping`/`other`) and rules 152–157 are 6 first-party URL-path blocks (five
+> `google.com/pagead/` paths plus `googlevideo.com/initplayback` with YouTube's TVHTML5 ad
+> parameters). Current resource-type counts are `xmlhttprequest`/`ping`/`other` 157,
+> `sub_frame`/`script`/`image`/`object` 138, `main_frame` 132 and `media` 23. WG-2 also added
+> three `m.youtube.com` selectors and the `ytm-rich-item-renderer` wrapper to `content/youtube.js`,
+> and closed the G1 XHR path in `content/page-world.js` (`patchXhr` prunes the `responseText` of
+> text `XMLHttpRequest` player responses). **G8 pre-paint CSS remains unshipped**:
+> `manifest.json` declares no `css` content-script entry and `content/youtube.js` still injects its
+> stylesheet at `document_idle`, so that finding stands.
+
+Ticket `tkt_69cf1c91-8e41-406a-9863-e9b34af7070d` (WG-1). Read-only research: no product file was
+modified. Evidence bundle: `.verify/adguard_gap_web.txt`; fresh package/filter captures in
+`.verify/adguard_rea/`. Each item below carries one tag — **IMPLEMENT**, **PRODUCT DECISION** or
+**OUT OF SCOPE** — and exact proposed DNR rules or selectors.
+
+### 9.1 Scope, method, and version drift
+
+- **Ticket-description gap:** the WG-1 ticket description (the literal list of eight areas and its
+  acceptance criteria) was not present in the workspace or tool surface. The eight areas below are
+  therefore derived from AdGuard's own shipped filter groups and blocking mechanisms
+  (`filters/filters_i18n.json`: groups 1 Ad blocking, 2 Privacy, 3 Social widgets, 4 Annoyances,
+  5 Security, 6 Other, 7 Language-specific) plus the mechanisms that back them (cosmetic CSS,
+  scriptlets, `$removeparam`, `$popup`, exceptions/scoping). This is an **assumption**, not a quoted
+  ticket requirement; if the ticket names different eight areas, remap without changing the evidence.
+- **Fresh capture 2026-12-14 (network worked):** AdGuard for Chrome **5.6.3.12**, CRX 32,378,264 B,
+  SHA-256 `b442a8de…a376218`; 54 rulesets, `ruleset_2` (Base) enabled by default; 370,366 static
+  rules total (block 357,164 / allow 13,016 / allowAllRequests 186). This is newer than the
+  5.6.2.9 package in §1–§8; **all line numbers in §9 are from the fresh files**
+  (`.verify/adguard_rea/base2_2026-12-14.txt`, `tracking3_2026-12-14.txt`, `filter_*_2026-12-14.txt`,
+  and the package ZIP `.verify/adguard_rea/adguard_2026-12-14.zip`, parsed in place). Fresh filter versions: Base 2.5.11.62,
+  Tracking 2.1.17.90, URL Tracking 2.0.14.91, Cookie Notices 2.1.2.1, Popups 2.0.89.81, Social
+  2.1.36.50. Citations in §1–§8 are left untouched and refer to the earlier capture.
+- **SafeBlock at capture:** manifest `0.1.4`, HEAD `701b389`, clean tree. G1–G7 shipped; **G8
+  pre-paint CSS is still unshipped** and is not re-scored here. Security review H1 is remediated:
+  `manifest.json` has no `host_permissions`, no `<all_urls>`, no `background`/`service_worker`, no
+  `web_accessible_resources`, no `scripting`/`userScripts`; `content/adult.js` is gone; the only two
+  `content_scripts` entries match `*://*.youtube.com/*` (`manifest.json:24-46`), and
+  `content/page-world.js` only prunes `/youtubei/v1/player` on `/watch`
+  (`content/page-world.js:54-61`, `:220-226`, `:246-267`). `SECURITY_REVIEW.md:63-90` (H1) is why
+  generic cosmetic/scriptlet work on other sites cannot be a quiet content-script addition.
+- **SafeBlock DNR today:** `rules/ads_trackers.json` = 136 rules, **all** `action.type: block`,
+  priority 1, only `urlFilter` + `resourceTypes`, zero allow/redirect/removeparam, zero
+  `domainType`/`initiatorDomains`/`excludedRequestDomains` scoping. Resource types are only 8 of
+  AdGuard's 15 (`xmlhttprequest`, `ping`, `other` on all 136; `sub_frame`/`script`/`image`/`object`
+  on 133; `main_frame` on 132; `media` on 23; **no** `stylesheet`, `font`, `websocket`,
+  `csp_report`, `webtransport`, `webbundle`). `lib/settings.js:9-12` and the popup/options pages
+  expose exactly two booleans (`adBlocking`, `adultFilter`) and no per-site control.
+
+AdGuard's non-YouTube blocking, by mechanism (fresh evidence):
+
+| Mechanism | AdGuard evidence | SafeBlock today |
+| --- | --- | --- |
+| Static network block/allow | 370,366 rules in 54 rulesets; 357,164 block, 13,016 allow, 186 allowAllRequests; conditions include `domainType` 14,811, `initiatorDomains` 13,833, `excludedInitiatorDomains` 846, `excludedRequestDomains` 589, `regexFilter` 689; all 15 resource types | 136 block-only rules, no allow/scoping, 8 resource types |
+| Cosmetic element hiding | Base filter 47,520 cosmetic + 2,576 extended CSS rules; Tracking 273 + 47; Social 14,417 + 1,159; Cookie 13,108 + 312; Popups 15,684 + 1,027; CSS is injected at runtime through `chrome.scripting.insertCSS` (`pages/background.js:181864-181869`, `:182435-182439`) | YouTube-only `HIDE_SELECTORS` (`content/youtube.js:39-70`); no generic CSS injection |
+| Scriptlets / page-world JS | Base filter 5,341 `#%#` rules; Tracking 522; Cookie 2,853; Popups 1,433; 496 prebuilt bodies in `filters/local_script_rules.json` covering 1,171 permitted domains; injected in MAIN world via `chrome.scripting.executeScript` (`pages/background.js:181937-181943`); no remote scripts (comment at `filters/local_script_rules.json:2`) | `content/page-world.js` only YouTube `/watch` player-response pruning; no scriptlet engine |
+| Tracking-parameter removal | URL Tracking filter 17: 2,776 active lines with `removeparam` (2,676 non-exception rules + 100 `@@` exceptions); Base 20 lines, Tracking 0; converter has `RemoveParamRedirect` (`pages/background.js:149269`, `:149297-149299`) and `queryTransform`/`removeParams` (`:160030`, `:160388`) | 0 rules; all 136 actions are `block` |
+| Pop-ups | Base filter 2,871 `$popup` occurrences; AdGuard closes the popup tab with `tabs.remove` after observing `onBeforeRequest` (`pages/background.js:185821-185874`) | No `tabs` permission, no background; DNR cannot distinguish a popup from a normal navigation |
+| Exceptions / scoping | 13,016 allow + 186 allowAllRequests rules; e.g. `@@||googletagmanager.com/gtag/js?id=$domain=decrypt.day` (`base2:18027`), `@@||securepubads.g.doubleclick.net/tag/js/gpt.js$domain=crazygames.com|shellshock.io|minijuegos.com` (`base2:18318`) | 0 allow rules; 132 rules include `main_frame`; no per-site bypass UI |
+| Cookie / header / CSP modifiers | Tracking 1,114 `$cookie` lines (e.g. `||google.$cookie=ANID|IDE|DSID`, `tracking3:136431-136433`); Base 28 `$csp`, 2 `$removeheader` | No modifyHeaders/cookie removal; not expressible as a static block rule |
+| Annoyance / social / regional / security filters | Social 16,747 active; Cookie 22,543; Popups 23,137; Mobile App Banners 4,386; Other Annoyances 8,778; Widgets 2,783; Security/Malware/regional filters also shipped as disabled rulesets | None; only `adBlocking` + opt-in `adultFilter` |
+
+### 9.2 Prioritized gap items (W1–W8)
+
+In ad-type terms, what SafeBlock still misses outside YouTube: **display/banner/rich-media and
+native/sponsored ad requests** (W1), **analytics/telemetry/pixel hosts** (W2), **tracking parameters
+in URLs** (W3), **in-page display/native/sponsored ads and overlays hidden by CSS** (W4),
+**scriptlet-driven ads / anti-adblock walls** (W5), **pop-up/pop-under ads** (W6), and **annoyance
+categories — cookie notices, social widgets, mobile app banners, other promos** (W8). Video pre-roll
+already has the YouTube batch (G1–G7) and the tube-site VAST/network rules 110–132; W1/W7 only add
+the missing general network hosts and breakage scoping. The tags below are per item; WG-2 can start
+with the four IMPLEMENT items immediately.
+
+| ID | Area / missed ad type | Tag | Priority | Proposed change |
+| --- | --- | --- | --- | --- |
+| W1 | General web ad network coverage (Base filter) + resource types | **IMPLEMENT** | P1 | Add 7 curated domain/path rules (9.2.1) and extend rule 1–132 resource types |
+| W2 | Tracker / analytics coverage (Tracking filter) | **IMPLEMENT** | P1 | Add 14 curated tracker rules (9.2.2) |
+| W3 | URL tracking-parameter stripping (`$removeparam`) | **IMPLEMENT** | P2 | Add DNR `redirect`/`queryTransform.removeParams` rule(s) (9.2.3) |
+| W4 | Cosmetic element hiding on non-YouTube sites | **PRODUCT DECISION** | P2 | Opt-in host access + CSS injection; exact selectors in 9.2.4; conflicts with H1 removal |
+| W5 | Scriptlets / anti-adblock / page-world JS on non-YouTube sites | **PRODUCT DECISION** | P2 | Bundled prebuilt bodies + MAIN-world injection; exact examples in 9.2.5 |
+| W6 | Pop-up / pop-under blocking (`$popup`) | **OUT OF SCOPE** | P3 | Needs `tabs` + background; DNR cannot express it safely (9.2.6) |
+| W7 | Exceptions, `main_frame`/third-party scoping, per-site allowlist | **PRODUCT DECISION** | P1 | Exact static allow rules + scoping change + per-site design (9.2.7); changes the all-block invariant |
+| W8 | Annoyance / social / regional / security filter categories | **PRODUCT DECISION** | P3 | Cookie/social/mobile/widget/annoyance categories (9.2.8); regional & malware/phishing OUT OF SCOPE |
+
+Common constants for the proposed DNR rules (AdGuard's converted rules omit `main_frame` for plain
+network rules and spell the full 15-type set; SafeBlock should be explicit):
+
+```json
+SUBRES = ["sub_frame","stylesheet","script","image","font","object","xmlhttprequest",
+          "ping","csp_report","media","websocket","webtransport","webbundle","other"]
+SUBRES_NO_IMAGE = ["sub_frame","stylesheet","script","font","object","xmlhttprequest",
+                   "ping","csp_report","media","websocket","webtransport","webbundle","other"]
+```
+
+Ids below are illustrative (next free id is 137); final ids must be contiguous. The expanded,
+JSON-valid copies of every proposed rule are in `.verify/adguard_gap_web.txt` §E. **Update
+`tools/check_ad_rules.py` and `.verify/check_resource_types.js` with WG-2:** both currently require
+every rule to be `block` at priority 1, and `.verify/check_resource_types.js` pins the old id/shape
+hashes and requires `main_frame` on non-YouTube rules; W3/W7 add `redirect`/`allow` actions, and W7
+changes `main_frame` scope. `tools/check_store_pack.py:119-120` also asserts `all block actions`.
+
+#### W1 — General web ad network coverage (Base filter) — **IMPLEMENT**, P1
+
+AdGuard Base has 69,401 plain + 10,904 modified network block rules (`base2_2026-12-14.txt`), and its
+converted rulesets use all 15 resource types. SafeBlock has 136 hand-picked block rules, missing
+several high-traffic ad-serving hosts and blocking only 8 resource types. Exact additions:
+
+```json
+{ "id": 137, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||ezojs.com^", "resourceTypes": SUBRES } }
+{ "id": 138, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||stickyadstv.com^", "resourceTypes": SUBRES } }
+{ "id": 139, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||ads.yahoo.com^", "resourceTypes": SUBRES_NO_IMAGE } }
+{ "id": 140, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||adthrive.com^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 141, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||mediavine.com^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 142, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||google.com/pagead/", "resourceTypes": SUBRES } }
+{ "id": 143, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||adjust.com^", "domainType": "thirdParty", "resourceTypes": ["script"] } }
+```
+
+Source lines: `base2:244` (`||ezojs.com^`), `:127967` (`||stickyadstv.com^`), `:142332`
+(`||ads.yahoo.com^$~image`), `:138363` (`||adthrive.com^$third-party`), `:138911`
+(`||mediavine.com^$third-party`), `:138240` (`||adjust.com^$script,third-party`), `tracking3:130047`
+(`||google.com/pagead/`, also `base2:142586-142590` specific `/pagead/…` paths). AdGuard's converted
+rules match these exactly (`ruleset_2`/`ruleset_3`: `||ezojs.com^` and `||stickyadstv.com^` block;
+`||adthrive.com^`/`||mediavine.com^` `domainType: thirdParty`; `||adjust.com^` `thirdParty` +
+`["script"]`; `||ads.yahoo.com^` `excludedResourceTypes:["image","main_frame"]`). `||googleads.g.doubleclick.net` etc. already fall under SafeBlock's existing `||doubleclick.net^` /
+`||googlesyndication.com^` rules; no duplicate needed. **Watch the exception** `@@||google.com/pagead/landing$domain=godaddy.com`
+(`base2:69098`): if `||google.com/pagead/` is added, add the W7 allow rule for that pair.
+
+Also extend existing rules 1–132 to the missing resource types: add `stylesheet`, `font`,
+`websocket`, `csp_report`, `webtransport`, `webbundle` to all 132 (currently absent on all 136), and
+`media` to the 109 general rules that lack it (currently only 23 have `media`; AdGuard's ruleset
+resource types are `main_frame` 84,575, `image` 83,664, `script` 82,917, `xmlhttprequest` 81,542,
+`sub_frame` 80,513, `stylesheet` 79,704, `media` 79,675, `websocket` 79,554, `font` 79,529,
+`csp_report` 79,512, `webtransport` 79,512, `webbundle` 79,512). Keep rules 133–136 (YouTube
+endpoints) narrow; do not add `main_frame` to them.
+
+Acceptance: rule file still valid JSON with contiguous ids; `tools/check_ad_rules.py` updated and
+green; new sample URLs for each rule blocked, lookalike domains allowed (mirror the `SAMPLES` pattern);
+`python3 tools/check_store_pack.py` passes after its rule-count/all-block assertions are updated.
+
+#### W2 — Tracker / analytics coverage (Tracking Protection filter) — **IMPLEMENT**, P1
+
+AdGuard Tracking has 134,989 plain + 4,673 modified network rules and 1,114 `$cookie` rules
+(`tracking3_2026-12-14.txt`) versus SafeBlock's 136 domains. SafeBlock already covers
+`google-analytics.com`, `connect.facebook.net`, `facebook.com/tr^`, `clarity.ms`, `hotjar.com`,
+`fullstory.com`, `mouseflow.com`, `heapanalytics.com`, `amplitude.com`, `segment.io`, `mixpanel.com`,
+`analytics.tiktok.com`, `ct.pinterest.com`, `alb.reddit.com`, `sc-static.net`, `ads.linkedin.com`.
+Missing high-value hosts, exact rules:
+
+```json
+{ "id": 144, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||analytics.google.com^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 145, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||plausible.io^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 146, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||segment.com^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 147, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||heap-api.com^", "resourceTypes": SUBRES } }
+{ "id": 148, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||protected-api.branch.io^", "resourceTypes": SUBRES } }
+{ "id": 149, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||hotjar.io^", "domainType": "thirdParty", "resourceTypes": SUBRES } }
+{ "id": 150, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||analytics.adjust.com^", "resourceTypes": SUBRES } }
+{ "id": 151, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||s2s.adjust.com^", "resourceTypes": SUBRES } }
+{ "id": 152, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||view.adjust.com^", "resourceTypes": SUBRES } }
+{ "id": 153, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||metric-api.newrelic.com^", "resourceTypes": SUBRES } }
+{ "id": 154, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||browser-intake-datadoghq.com^", "resourceTypes": SUBRES } }
+{ "id": 155, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||mc.yandex.com^", "resourceTypes": SUBRES } }
+{ "id": 156, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||mc.yandex.md^", "resourceTypes": SUBRES } }
+{ "id": 157, "priority": 1, "action": { "type": "block" },
+  "condition": { "urlFilter": "||yandexmetrica.com^", "resourceTypes": SUBRES } }
+```
+
+Source lines: `tracking3:1100`, `:1647`, `:4284`, `:905`, `:929`, `:1737`, `:1239`, `:1423`,
+`:1424`, `:1223`, `:2034`, `:2722`, `:2723`, `:1183`; AdGuard's converted ruleset_3 matches these
+with `domainType: thirdParty` for the root-domain rules and plain block for the dedicated tracker
+hosts (`ruleset_3` examples in evidence). Also present but not repeated above:
+`||insights-collector.newrelic.com^` (`:1806`), `||datadoghq-browser-agent.com^$third-party`
+(`:2519`), `||plausible.io/js/p.js` / `||plausible.io/api/event` (`:128830-128831`).
+
+**Cookie tracking is a separate sub-gap:** the Tracking filter has 1,114 `$cookie` lines (e.g.
+`||google.$cookie=ANID`, `:136431-136433`). Static DNR block/allow rules cannot delete cookies;
+expressing that would need `modifyHeaders` (not all browsers/versions, and no `Set-Cookie` on
+request), a content script, or background `cookies` permission. Marked **OUT OF SCOPE** for this
+DNR-only batch; do not silently drop it from the product backlog.
+
+#### W3 — URL tracking-parameter stripping (`$removeparam` / URL Tracking filter) — **IMPLEMENT**, P2
+
+AdGuard ships a dedicated URL Tracking filter (`filter_17_2026-12-14.txt`): 2,776 active lines carry
+`removeparam` (2,676 non-exception rules + 100 `@@` exceptions); of the rules, 2,204 are
+`||domain^`-scoped, 395 are leading bare `$removeparam`, 22 use `$denyallow=…,removeparam=…`, and 55
+use other path/query forms. SafeBlock has zero. The exact high-value, exception-free literal params
+(`filter_17:181,186,196,205,238,285,304,305,322,324,325,388,390,391,393,394,395,396,449,457`) map to
+one DNR redirect rule:
+
+```json
+{ "id": 158, "priority": 1,
+  "action": { "type": "redirect", "redirect": { "transform": { "queryTransform": {
+    "removeParams": ["dclid","ttclid","twclid","yclid","mc_cid","mc_eid","msclkid",
+      "vero_conv","vero_id","googsrc","gad_campaignid","gad_source","gbraid","wbraid",
+      "gclsrc","gclid","_gl","sscid","oly_anon_id","fbclid"] } } } },
+  "condition": { "urlFilter": "*",
+    "resourceTypes": ["main_frame","sub_frame","xmlhttprequest","other"] } }
+```
+
+The `utm_*` params need AdGuard's MV3 exclusion lists (`filter_17:498-503`), because removing
+`utm_source`/`utm_campaign` breaks login/Google flows without `$denyallow`. The union of those
+`$denyallow` domains is 224 (mostly `google.*`; exact sorted list in `.verify/adguard_gap_web.txt`
+after §E). If WG-2 adds a second rule, copy that exact array into `excludedRequestDomains`:
+
+```json
+{ "id": 159, "priority": 1,
+  "action": { "type": "redirect", "redirect": { "transform": { "queryTransform": {
+    "removeParams": ["utm_source","utm_medium","utm_campaign","utm_term","utm_content","utm_referrer"] } } } },
+  "condition": { "urlFilter": "*",
+    "resourceTypes": ["main_frame","sub_frame","xmlhttprequest","other"],
+    "excludedRequestDomains": ["… exact 224-domain array from .verify/adguard_gap_web.txt …"] } }
+```
+
+`filter_17` also has regex-valued params (`/^cm_mmc/` `:202`, `/^__s=…/` `:302`) and 100 `@@`
+exceptions (`:3928-4061`); regex `removeParams` syntax and DNR static `redirect`+`transform` support
+were **not browser-tested** and must be before shipping. DNR `redirect` action is outside SafeBlock's
+current all-block checker/store assertions, so update `tools/check_ad_rules.py`,
+`tools/check_store_pack.py` and the store copy ("rules block…" wording). Note `redirect` rule priority
+is 1 (not higher than block rules) so a URL that also matches a block rule is not accidentally
+redirected/allowed; verify DNR precedence in Chrome and Firefox.
+
+Acceptance: DNR accepts the rule in both engines; navigating to
+`https://example.com/?utm_source=x&id=1` lands on `https://example.com/?id=1`; a protected Google
+query URL keeps `utm_*`; no redirect loop; no redirect on blocked tracker requests; checker scripts
+updated and green.
+
+#### W4 — Cosmetic element hiding on non-YouTube sites — **PRODUCT DECISION**, P2
+
+AdGuard hides display/native/sponsored ads, in-page promos and cookie/annoyance overlays with CSS
+compiled from filter lists and injected per frame via `chrome.scripting.insertCSS`
+(`pages/background.js:181864-181869`, `:182435-182439`). Fresh counts: Base 47,520 cosmetic + 2,576
+extended-CSS rules; Tracking 273 + 47; Social 14,417 + 1,159; Cookie 13,108 + 312; Popups 15,684 +
+1,027. Exact selector examples in Base:
+
+```css
+ins.adsbygoogle[data-ad-slot]      /* base2:38464 */
+#ad-top-right-container             /* base2:38164 */
+#advertisementTop                   /* base2:38324 */
+#ad_google                          /* base2:38639 */
+.ad-container > button.close-ad     /* base2:26033 */
+```
+
+SafeBlock cannot apply these outside YouTube: the only content script matches
+`*://*.youtube.com/*` (`manifest.json:24-46`), `content/youtube.js:39-70` is the only selector set,
+and `SECURITY_REVIEW.md` H1 (lines 63-90) records `<all_urls>` host access as a High release gate;
+`tools/check_store_pack.py:89-96` and `.verify/check_scope.js:64-74` explicitly forbid host
+permissions and non-YouTube content scripts. **Product decision required** before implementation:
+either add `optional_host_permissions` + `scripting.registerContentScripts` only after explicit user
+opt-in (the H1 remediation direction), or add a fixed per-site allowlist of hosts; both change the
+store permission/listing and security review. Also avoid plain CSS `:has()` for the 2,576 extended
+rules: `manifest.json` keeps Firefox `strict_min_version: 113.0`, and `:has()` shipped in Firefox
+121 (`content/youtube.js:341-346` records the same constraint for the YouTube tile pass).
+
+#### W5 — Scriptlets / anti-adblock / page-world JS on non-YouTube sites — **PRODUCT DECISION**, P2
+
+AdGuard's anti-adblock and page-world fixes are prebuilt JS bodies bundled in the package (no remote
+code): `filters/local_script_rules.json` has 496 bodies and 1,171 unique permitted domains (comment at
+`:2` explains AMO review), and the filters contain 5,341 Base `#%#` rules + 522 Tracking + 2,853
+Cookie + 1,433 Popups. AdGuard executes them in MAIN world via
+`chrome.scripting.executeScript({ world: 'MAIN' })` (`pages/background.js:181937-181943`). Exact
+examples from the Base filter:
+
+```text
+reporterpb.com.br#%#//scriptlet('set-constant', 'showModal', 'noopFunc')                     /* base2:15053 */
+305sports.net,...,filecr.com#%#//scriptlet("abort-on-property-read", "mdp_deblocker")       /* base2:15057 */
+toptenz.net,...,protrumpnews.com#%#//scriptlet("json-prune", "*", "ad_to_link")             /* base2:15297 */
+31mag.nl,...,lewdsenpai.com#%#//scriptlet("set-constant", "adsbygoogle.length", "undefined") /* base2:15552 */
+```
+
+Cookie-consent scriptlets (e.g. `filter_18:2398` trusted-click-element on `qc-cmp2-summary-buttons`,
+`:2443` Didomi `#didomi-notice-learn-more-button`; `:20566` `set-constant IsraTripConsent emptyObj`)
+are the same mechanism. SafeBlock's only page-world file is YouTube `/watch` player-response pruning
+(`content/page-world.js:54-61`, `:220-226`, `:246-267`); there is no generic scriptlet runner.
+Implementing on other sites needs a MAIN-world content script and host access — the same H1
+permission decision as W4, plus a bundled-body allowlist and no-remote-code review. **PRODUCT
+DECISION**; if approved, start with a small fixed site list and bundled bodies (exact rules above),
+not a remote scriptlet engine.
+
+#### W6 — Pop-up / pop-under blocking (`$popup`) — **OUT OF SCOPE**, P3
+
+AdGuard Base has 2,871 `$popup` modifier occurrences (e.g. `||runative-syndicate.com^$popup`
+`base2:56`, `||supersedeaccolade.com^$popup` `base2:262`, `||doubleclick.net^$popup` `base2:140172`;
+Popups filter adds 1 more). AdGuard does not express this as a DNR `block` of the popup URL alone: in
+MV3 it observes `webRequest.onBeforeRequest` and closes the popup tab with
+`browser.tabs.remove(data.tabId)` (`pages/background.js:185821-185874`, `closeTab` at `:185856`).
+SafeBlock has no `tabs` permission and no background (`manifest.json:6-9`), and a DNR `main_frame`
+block cannot distinguish a pop-up from a user navigation — it would show an error page instead of
+closing a new tab. **OUT OF SCOPE** under the current permission model; if the product accepts
+`tabs` + a background service worker, it becomes a new ticket and a product decision.
+
+#### W7 — Exceptions, `main_frame`/third-party scoping, and per-site allowlist — **PRODUCT DECISION**, P1
+
+AdGuard's rulesets carry 13,016 allow + 186 allowAllRequests rules and use `domainType` (14,811),
+`initiatorDomains` (13,833), `excludedInitiatorDomains` (846) and `excludedRequestDomains` (589) to
+avoid breaking sites. Examples of static exceptions SafeBlock would need once W1/W2 or its broad
+domain rules apply:
+
+```json
+{ "id": 160, "priority": 2, "action": { "type": "allow" },
+  "condition": { "urlFilter": "||googletagmanager.com/gtag/js",
+    "initiatorDomains": ["decrypt.day"], "resourceTypes": ["script","xmlhttprequest"] } }
+{ "id": 161, "priority": 2, "action": { "type": "allow" },
+  "condition": { "urlFilter": "||google.com/pagead/landing",
+    "initiatorDomains": ["godaddy.com"],
+    "resourceTypes": ["sub_frame","script","image","xmlhttprequest","ping","other"] } }
+{ "id": 162, "priority": 2, "action": { "type": "allow" },
+  "condition": { "urlFilter": "||securepubads.g.doubleclick.net/tag/js/gpt.js",
+    "initiatorDomains": ["crazygames.com","shellshock.io","minijuegos.com"],
+    "resourceTypes": ["script","xmlhttprequest"] } }
+```
+
+Source exceptions: `base2:18027`, `:69098`, `:18318`; AdGuard's converted ruleset_2 has the same
+shape (`allow` + `initiatorDomains` + high priority, e.g. priority 100201). SafeBlock's current rules
+are unscoped and block whole domains — 132/136 include `main_frame` and 0 have `domainType` or an
+initiator list — while AdGuard's converted plain network rules omit `main_frame` (74,090 of 77,211
+ruleset_2 rules have no `resourceTypes`; `||ezojs.com^` and `||stickyadstv.com^` are condition-only
+blocks; `||ads.yahoo.com^` excludes `["image","main_frame"]`). Removing `main_frame` from rules
+1–132 (or restricting to third-party/subresource scope) would stop SafeBlock from replacing direct
+navigation to an ad/tracker host with an error page; it requires changing
+`tools/check_ad_rules.py`/`.verify/check_resource_types.js` expectations.
+
+A **per-site allowlist** (user clicks "allow on this site") is a second, larger decision: SafeBlock
+currently has only two booleans (`lib/settings.js:9-12`) and no UI for it (`popup/popup.html:12-19`).
+If approved, a dynamic DNR rule from the popup/options page would be, e.g.:
+
+```json
+{ "id": 1, "priority": 3, "action": { "type": "allowAllRequests" },
+  "condition": { "requestDomains": ["example.com"], "resourceTypes": ["main_frame"] } }
+```
+
+(with a new persistent storage key, UI, tests and privacy/store copy). **PRODUCT DECISION** because it
+changes the all-block ruleset invariant, `tools/check_store_pack.py`, and user-facing settings; the
+three static exceptions above can land immediately once the decision is made.
+
+#### W8 — Annoyance / social / regional / security filter categories — **PRODUCT DECISION**, P3
+
+AdGuard ships optional filter rulesets for categories SafeBlock does not have at all (all disabled by
+default except Base; filter metadata in `filters/filters_i18n.json`):
+
+| Category / filter | Active lines | Cosmetic + extended CSS | JS rules | Network | Exact examples |
+| --- | --- | --- | --- | --- | --- |
+| Social widgets (filter 4) | 16,747 | 14,417 + 1,159 | 59 | 961 | `##a[href^="https://twitter.com/share"]` (`filter_4:15034`), `##.sharedaddy` (`:14997`), `##a[title="Share on LinkedIn"]` (`:14987`) |
+| Cookie Notices (filter 18) | 22,543 | 13,108 + 312 | 2,853 | 4,688 | `##.accept-cookie-outer` (`filter_18:30`), `##.cookie-consent-holder` (`:48`), `##.ck-banner` (`:55`), `||consentpro.com^$third-party` (`:1764`) |
+| Mobile App Banners (filter 20) | 4,386 | 3,391 + 232 | 247 | 509 | `##.appBanner:not(body)` (`filter_20:28`), `##.smartbanner--ios` (`:31`) |
+| Other Annoyances (filter 21) | 8,778 | 6,036 + 471 | 1,086 | 1,180 | `##.cta-welcome-bundle` (`filter_21:7982`) |
+| Widgets (filter 22) | 2,783 | 1,737 + 140 | 13 | 858 | `##.plugin-rss` (`filter_22:67`), `##div[id^="blz_rss_"]` (`:69`) |
+| Popups (filter 19) | 23,137 | 15,684 + 1,027 | 1,433 | 4,346 | see W6; 1,433 JS + 15k CSS overlap |
+| Regional filters (groups 7, 20 lists) | — | — | — | — | e.g. AdGuard German/Japanese/Dutch/etc. |
+| Security/malware/phishing (groups 5, filters 208/255/256/257/259) | — | — | — | — | rulesets 208 (24,577 rules), 255 (40,121), 259 (12,779) |
+
+The network-only subset of Cookie/Popups/etc. (`||consentpro.com^$third-party` -> DNR block with
+`domainType: "thirdParty"`, `SUBRES`) is reachable with the W1 mechanism; the cosmetic and scriptlet
+parts need W4/W5's host-access decision. **PRODUCT DECISION** for annoyance/social categories and any
+new settings toggle (each is a new product feature, not an ad-network gap); regional-language lists
+and Security/malware/phishing blocklists are **OUT OF SCOPE** for this ad-blocker scope (different
+product surface and list maintenance).
+
+### 9.3 WG-2 handoff — prioritized concrete item list
+
+1. **W1 (IMPLEMENT, P1):** add the 7 curated Base rules in 9.2.1; extend existing rules 1–132 with
+   the missing resource types (`stylesheet`, `font`, `websocket`, `csp_report`, `webtransport`,
+   `webbundle`, and `media` where missing). Update `tools/check_ad_rules.py` (`SAMPLES` + any shape
+   assertions) and `.verify/check_resource_types.js`; run both plus `tools/check_store_pack.py`.
+2. **W2 (IMPLEMENT, P1):** add the 14 curated tracker rules in 9.2.2. Keep `$cookie` deletion as a
+   documented out-of-scope sub-item, not a silent omission.
+3. **W3 (IMPLEMENT, P2):** add the exact `queryTransform.removeParams` rule for the 20 literal
+   params; decide whether to add the `utm_*` rule with the 224-domain `excludedRequestDomains` list
+   from evidence. Update all-block checkers/store copy; browser-verify DNR redirect support in
+   Chrome and Firefox 113 before shipping.
+4. **W7 (PRODUCT DECISION, P1):** decide on (a) the three static allow exceptions and
+   `main_frame`/third-party scoping for existing rules, and (b) per-site allowlist UI/storage. The
+   exact static rules are ready in 9.2.7.
+5. **W4/W5 (PRODUCT DECISION, P2):** decide whether SafeBlock stays YouTube-only (then these are
+   rejected, not half-built) or adopts opt-in `optional_host_permissions` + `scripting` for CSS and
+   bundled scriptlet bodies. Exact selectors/scriptlet rules and H1 conflict are in 9.2.4/9.2.5.
+6. **W6 (OUT OF SCOPE unless product accepts `tabs` + background):** popup closing (9.2.6).
+7. **W8 (PRODUCT DECISION, P3; regional/security OUT OF SCOPE):** annoyance/social/mobile/widget
+   filters (9.2.8); exact selectors and network examples are listed.
+8. **Cross-cutting maintenance (PRODUCT DECISION):** AdGuard scales its 370k rules with 54 rulesets
+   and a background filter-list updater (`pages/background.js:207924`; prebuilt script bodies in
+   `filters/local_script_rules.json`). SafeBlock has no background and no remote list fetch; full-list
+   ingestion/update is a separate architecture/security/store decision. WG-2 can land the curated
+   static rules above without it; do not copy 370k rules into `ads_trackers.json` by hand.
+
+### 9.4 Unverified claims and gaps (do not treat as proven)
+
+- No browser run of AdGuard 5.6.3.12: everything in §9 is static package/filter text; no live
+  ad-blocking efficacy, popup closing, cosmetic injection or scriptlet execution was observed.
+- Package/filter drift: fresh capture is 5.6.3.12 / Base 2.5.11.62, not the 5.6.2.9 / 2.5.8.27 in
+  §1–§8; old line numbers were not re-derived against the new files.
+- DNR default `resourceTypes` semantics when omitted (AdGuard's converted rules) was not verified in
+  Chrome/Firefox; the proposed rules specify `resourceTypes` explicitly.
+- DNR `redirect` + `transform.queryTransform.removeParams` support in static rulesets on Chrome and
+  Firefox 113 MV3, and DNR rule precedence against `block` at equal priority, were not browser-tested.
+- `filter_17` regex `$removeparam` rules and the full `denyallow` exception handling were not
+  converted; only literal params and the 224-domain union were derived.
+- Selectors were not validated against live non-YouTube DOM; `:has()`/extended-CSS behavior on
+  Firefox 113–120 is unverified/unsupported as noted in G2.
+- The literal WG-1 ticket text (8 areas + acceptance criteria) was unavailable; §9's eight-area
+  grouping is an assumption. If it differs, the evidence and exact rules in
+  `.verify/adguard_gap_web.txt` still map cleanly to the AdGuard filter groups.

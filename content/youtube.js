@@ -8,7 +8,8 @@
 // that wraps an in-feed ad so no empty tile is left behind.
 //
 // Hiding is cell-only. The wrapper pass stops at a single cell
-// (ytd-rich-item-renderer) and at a Shorts reel cell; a multi-item container (a
+// (ytd-rich-item-renderer, or ytm-rich-item-renderer on m.youtube.com) and at a
+// Shorts reel cell; a multi-item container (a
 // search-result list, a feed section) is never collapsed, because doing that
 // took the first-party results that shared it with the ad (N8/DEF-4). The ad
 // renderer's own rule hides the ad inside such a container instead.
@@ -78,6 +79,19 @@
   // result in it - a search section holding an ad plus a channel result
   // disappeared (N8/DEF-4). The ad renderer's own rule hides the ad there.
   const TILE_WRAPPER_TAGS = ["ytd-rich-item-renderer"];
+  // Mobile YouTube (m.youtube.com) uses the Lit web-component tags instead of
+  // the desktop ytd-* ones. These are AdGuard Base filter's mobile element
+  // hiding rules (2.5.11.62 lines 152586, 152589, 152590). They contain a child
+  // combinator and an attribute test, so they are injected and evaluated only
+  // on m.youtube.com; desktop pages keep the simple selector set used by the
+  // existing probes.
+  const MOBILE_HOST = "m.youtube.com";
+  const MOBILE_HIDE_SELECTORS = [
+    "lazy-list > ad-slot-renderer",
+    "ytm-companion-slot[data-content-type] > ytm-companion-ad-renderer",
+    "ytm-rich-item-renderer > ad-slot-renderer"
+  ];
+  const MOBILE_TILE_WRAPPER_TAGS = ["ytm-rich-item-renderer"];
   const TILE_MARKER_CLASS = "safeblock-hidden-tile";
   const TILE_MARKER_SELECTOR = "." + TILE_MARKER_CLASS;
   // Shorts needs its own walk: the pager holds no ytd-rich-item-renderer. The
@@ -97,7 +111,6 @@
     return selector.charAt(0) !== "." && selector.charAt(0) !== "#" &&
       TILE_ANCHOR_EXCLUDE.indexOf(selector) === -1;
   });
-  const TILE_ANCHOR_QUERY = TILE_ANCHOR_SELECTORS.join(", ");
   const MAX_WRAPPER_DEPTH = 16;
   const STYLE_SELECTORS = HIDE_SELECTORS.concat([TILE_MARKER_SELECTOR]);
   const STYLE_ID = "safeblock-youtube-ads";
@@ -318,7 +331,10 @@
     }
     const style = document.createElement("style");
     style.id = STYLE_ID;
-    style.textContent = STYLE_SELECTORS.map(function (selector) {
+    const selectors = isMobileHost()
+      ? HIDE_SELECTORS.concat(MOBILE_HIDE_SELECTORS, [TILE_MARKER_SELECTOR])
+      : STYLE_SELECTORS;
+    style.textContent = selectors.map(function (selector) {
       return selector + " { display: none !important; }";
     }).join("\n");
     parent.appendChild(style);
@@ -409,6 +425,13 @@
         return true;
       }
     }
+    if (isMobileHost()) {
+      for (let index = 0; index < MOBILE_TILE_WRAPPER_TAGS.length; index += 1) {
+        if (tag === MOBILE_TILE_WRAPPER_TAGS[index]) {
+          return true;
+        }
+      }
+    }
     return false;
   }
 
@@ -453,7 +476,7 @@
       return true;
     }
     try {
-      return !!tile.querySelector(TILE_ANCHOR_QUERY);
+      return !!tile.querySelector(activeTileAnchorSelectors().join(", "));
     } catch (error) {
       return true;
     }
@@ -470,7 +493,7 @@
   // step drops a stale marker when YouTube recycles a cell for a normal video or
   // swaps an ad reel for an organic one, so a reused cell cannot stay hidden.
   function hideAdTiles() {
-    TILE_ANCHOR_SELECTORS.forEach(function (selector) {
+    activeTileAnchorSelectors().forEach(function (selector) {
       each(selector, function (adNode) {
         const wrapper = nearestTileWrapper(adNode);
         if (wrapper && shouldHideTile(wrapper)) {
@@ -549,13 +572,37 @@
   // The manifest matches every youtube.com page, so the path decides which
   // player passes may run. Read defensively: the stub-DOM probes load this file
   // without a browser location.
-  function currentSurface() {
-    let loc = null;
+  function currentLocation() {
     if (typeof location !== "undefined" && location) {
-      loc = location;
-    } else if (document && document.location) {
-      loc = document.location;
+      return location;
     }
+    if (document && document.location) {
+      return document.location;
+    }
+    return null;
+  }
+
+  function currentHost() {
+    const loc = currentLocation();
+    return loc && typeof loc.hostname === "string" ? loc.hostname : "";
+  }
+
+  function isMobileHost() {
+    return currentHost() === MOBILE_HOST;
+  }
+
+  // The mobile ad selectors use a child combinator and an attribute test, so
+  // they are added to the anchor query only on m.youtube.com. Desktop probes
+  // and desktop pages keep the simple TILE_ANCHOR_SELECTORS set.
+  function activeTileAnchorSelectors() {
+    if (isMobileHost()) {
+      return TILE_ANCHOR_SELECTORS.concat(MOBILE_HIDE_SELECTORS);
+    }
+    return TILE_ANCHOR_SELECTORS;
+  }
+
+  function currentSurface() {
+    const loc = currentLocation();
     if (!loc) {
       return SURFACE_DEFAULT;
     }

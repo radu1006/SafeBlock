@@ -2637,3 +2637,228 @@ G7 pass; G1 fails in part**: a player response delivered through `XMLHttpRequest
 `content/page-world.js:371-404`). That single REAL DEFECT, plus the two documented unverified sub-cases for G7 and
 the live-playback half of G4, is why this is not a clean PASS. The release gate for `tkt_ecaf65b3` is met by this
 verdict; packaging must still be rebuilt (§5.2) and the G1 XHR gap decided before shipping.
+
+## Addendum 5 — 2026-12-14 — WG-2/WG-3 AdGuard gap-closure batch (independent QA re-derivation)
+
+Ticket `tkt_d184c108-50ef-4bc4-9af1-d8e5c2298117` (WG-4, QA Engineer). This addendum is an independent
+re-derivation of the WG-2 / WG-3 batch in the working tree: every number, match decision and rule check
+below comes from QA's own scripts under `.verify/qa_wg_*`, not from the Developer's or Writer's report.
+**No browser is available in this environment**; every result is static or stub-DOM/`node:vm` (§4).
+
+Tree under test (SHA-256 recorded before QA touched anything, `.verify/qa_wg_git_baseline.txt`):
+
+| file | sha256 |
+|---|---|
+| `manifest.json` | `c401e71fdd97c14af2a9db892dc8aeeb7fb567ed0e9402663d74dc94a45e273f` (version 0.1.4) |
+| `rules/ads_trackers.json` | `1c30f9e27afc7b9da1b25ce51241cd6b9ba5ede6ecbb136908f13b064cdcde23` (157 rules) |
+| `content/youtube.js` | `3bf04e83d32a32b10a7303bdf774acaf8be6a0b59f93765026ca0b360f26fbe3` |
+| `content/page-world.js` | `4cf0cf1673a1544bb9f1d0000957c080219b59274c042c9b8d128a2bf19c2add` |
+| `README.md` | `c0685509267acc43f0f73524b9a916e85e949881f16dcd244c52b95decfeffee` |
+| `store/listing.md` | `e1a7f790c9c7a33b3ba2ed134cd1391a5b4b4f181d4e98c84e42a78181526ae9` |
+| `ADGUARD_REVIEW.md` | `e67ad976947cbf6a0ee3508c657019f58e427d50458bbbc1e5a53fada019e0d7` |
+| `QA_REPORT.md` | `47a6e0f109f908d9e044143aec8f4e2133bf53ea100022b600f737ed28ad30e1` (before this addendum) |
+
+### 1. Check table
+
+Every row was run on the tree above; logs are under `.verify/` and each row names the exact command and
+its recorded exit code.
+
+| # | WG-4 check | command (verbatim) | exit | result |
+|---|---|---|---|---|
+| 1 | `rules/ads_trackers.json` integrity: valid JSON, unique/contiguous ids, action+condition, priorities, resourceTypes convention, no new `main_frame` rule | `python3 .verify/qa_wg_rules.py` | `0` | **PASS** — 165/165 checks; 157 rules, ids 1–157, unique urlFilters, all `block` priority 1, condition keys exactly `urlFilter`+`resourceTypes`, `ping`/`other` on all 157, `object` on 138, `main_frame` on exactly 1–132, no rule 137–157 covers `main_frame` |
+| 2 | Rule behaviour with QA's own matcher: 21 must-block + keep-working controls (watch page `main_frame`, `youtubei/v1/player`, `get_video_info` without `adunit`, organic same-site path per first-party rule, non-YouTube host sharing a path fragment); non-vacuity | `python3 .verify/qa_wg_rules.py` | `0` | **PASS** — all 21 must-block probes match, all 21 controls plus 22 shared controls stay allowed; red/green: every must-block URL is allowed by the pre-WG-2 `HEAD` 136-rule file and blocked by the 157-rule file; matcher mutant tests pass; same must-block URL as `main_frame` stays allowed |
+| 3 | `manifest.json`: permissions exactly `declarativeNetRequest`+`storage`, no `host_permissions`, no background/service worker, YouTube-only matches, load order/`run_at`, version still 0.1.4 | `python3 .verify/qa_wg_manifest_css.py` | `0` | **PASS** — 46/46 checks; 2 content_scripts entries both `*://*.youtube.com/*`; no css entry; entry 0 `compat → settings → youtube.js` at `document_idle`; entry 1 `page-world.js` at `document_start`, `world: MAIN`; manifest parsed-equal to HEAD; version `0.1.4` |
+| 4 | Mobile YouTube DOM behaviour: WG-2 harness + QA's own stub DOM (feed ad cell hidden/marked, organic mobile cell visible, ytm companion ad hidden, setting off → nothing hidden/marked) | `node .verify/dev_mobile_ads.js` and `node .verify/qa_wg_mobile.js` | `0`, `0` | **PASS** — WG-2 harness 10 checks passed; QA harness 19 checks passed; red control against pre-WG-2 `HEAD:content/youtube.js` fails 6 checks (`exit=1`) |
+| 5 | Pre-paint CSS (if shipped): manifest `css` entry at `document_start` gated by `html[data-safeblock-adblocking="off"]` | `python3 .verify/qa_wg_manifest_css.py`; `node .verify/qa_wg_mobile.js` | `0`, `0` | **PASS (N/A — not shipped)** — manifest declares no `css` entry at all; G8 pre-paint CSS documented unshipped (`README.md:472-477`, `ADGUARD_REVIEW.md:221-223`); the injected stylesheet is removed/stripped when setting is off or toggled off (mobile harness + regression) |
+| 6 | First-party URL-path rules vs AdGuard rule text; no whole-site/ordinary-content path blocked | `python3 .verify/qa_wg_adguard_sources.py` and `python3 .verify/qa_wg_rules.py` | `0`, `0` | **PASS** — all 21 WG-2 filters have an exact source line in `.verify/adguard_rea/base2_2026-12-14.txt` / `tracking3_2026-12-14.txt`; AdGuard's `@@` exceptions exist and their probe URLs stay allowed; all six rules are narrow path rules; no `||google.com^`/`||googlevideo.com^`/`||google.com/pagead/` rule shipped |
+| 7 | Docs vs code (`README.md`, `store/listing.md`, `ADGUARD_REVIEW.md`) and both tools scripts | `python3 .verify/qa_wg_docs.py`; `python3 tools/check_ad_rules.py`; `python3 tools/check_store_pack.py` | `0`, `0`, `0` | **PASS on code/rules claims** — rule counts, resource-type counts, check counts (244/63), XHR wording, mobile selector coverage and G8/unshipped claims all match; 3 Low docs/comment findings (§3) recorded as observations |
+| 8 | Regression: existing harnesses relevant to the touched files and broader suite | 14 `node .verify/...` commands in `.verify/qa_wg_regression.txt` | all `0` | **PASS** — `dev_page_world.js` 8 checks, `dev_mobile_ads.js` 10, `dev_dom_gaps.js` 7, `qa_a4_dom.js` 13, `qa_youtube_feed_dom.js` all pass, `qa_tiles_dom.js` 16, `qa_midroll_ad.js` 15, `qa_a4_page_world.js` 14, `qa_a4_static.js` 18, `qa_a4_security.js` 10, `check_scope.js`, `check_amo_manifest.js`, `check_resource_types.js`, `check_youtube_feed.js` all pass; no pre-existing failure observed |
+
+QA-added checks across the six scripts: **165 + 46 + 19 + 105 + 53 = 388 checks, all pass**; the two
+shipped tools add **244 + 63 = 307 checks, both exit 0**; plus the WG-2 mobile harness (10 checks) and the
+14-harness regression run.
+
+### 2. Key output, verbatim
+
+`python3 .verify/qa_wg_rules.py` — `exit=0` (`.verify/qa_wg_rules.txt`):
+
+```
+PASS  rule count is 157 (136 pre-WG-2 + 21 WG-2)
+PASS  ids are contiguous 1..157
+PASS  every rule has an action object with type block
+PASS  condition keys are exactly urlFilter+resourceTypes (no scoping/additions)
+PASS  all 157 rules include ping
+PASS  all 157 rules include other
+PASS  main_frame is present on exactly the 132 pre-WG-2 domain/pre-roll rules (1-132)
+PASS  media is present on exactly rules 110-132 (23 rules)
+PASS  rule 137 is the red/green change: baseline HEAD allowed it, new blocks it
+PASS  rule 137 keeps control allowed: https://www.youtube.com/pcs/activeview?other=1 [xmlhttprequest] (activeview without xai param)
+PASS  rule 157 BLOCKS https://redirector.googlevideo.com/initplayback?source=youtube&pl=1&c=TVHTML5&oad=1 [xmlhttprequest]
+PASS  control allowed [watch page main_frame] https://www.youtube.com/watch?v=dQw4w9WgXcQ [main_frame]
+PASS  control allowed [youtube.com as subdomain of evil host] https://youtube.com.evil.example/pagead/ads [main_frame]
+PASS  non-vacuity: all 21 must-block probes match at least one rule
+PASS  non-vacuity: all 22 shared controls are allowed
+PASS  red/green resource type: rule 137 URL blocked as xhr, allowed as main_frame
+RESULT: all 165 checks passed
+```
+
+`python3 .verify/qa_wg_manifest_css.py` — `exit=0` (`.verify/qa_wg_manifest_css.txt`):
+
+```
+PASS  manifest version is still 0.1.4
+PASS  permissions are exactly declarativeNetRequest + storage
+PASS  manifest has no 'host_permissions' key
+PASS  manifest has no 'background' key
+PASS  manifest has no 'service_worker' key
+PASS  content_scripts has exactly 2 entries
+PASS  content_scripts entries all match *://*.youtube.com/*
+PASS  entry 0 js load order is compat -> settings -> youtube.js
+PASS  entry 0 run_at is document_idle
+PASS  entry 1 run_at is document_start
+PASS  entry 1 world is MAIN
+PASS  no content_scripts entry declares a css file
+RESULT: all 46 checks passed
+```
+
+Mobile harness, green and red (`.verify/qa_wg_mobile.txt`). Current tree — `exit=0`:
+
+```
+PASS  m.youtube.com injects the stylesheet with all 3 mobile selectors
+PASS  mobile feed ad cell is marked safeblock-hidden-tile
+INFO  feed ad slot hidden_by="ytm-rich-item-renderer > ad-slot-renderer"
+PASS  mobile feed ad renderer is hidden by the AdGuard mobile selector
+INFO  typed companion ad hidden_by="ytm-companion-slot[data-content-type] > ytm-companion-ad-renderer"
+PASS  ytm companion ad inside [data-content-type] slot is hidden
+INFO  untyped companion ad hidden_by=null
+PASS  organic mobile cell and its video are visible and unmarked
+PASS  adBlocking off: no style injected
+PASS  adBlocking off: zero tile markers
+PASS  toggle off: style removed and markers stripped
+PASS  toggle on: style and mobile marking restored
+19 mobile check(s) passed
+exit=0
+```
+
+Red control — `git show HEAD:content/youtube.js > /tmp/qa_wg_old_youtube.js` then
+`SAFEBLOCK_YOUTUBE_SRC=/tmp/qa_wg_old_youtube.js node .verify/qa_wg_mobile.js` — `exit=1`:
+
+```
+FAIL  m.youtube.com injects the stylesheet with all 3 mobile selectors -- ["#player-ads", ...]
+FAIL  mobile feed ad cell is marked safeblock-hidden-tile -- classes=
+FAIL  mobile feed ad renderer is hidden by the AdGuard mobile selector -- null
+FAIL  lazy-list > ad-slot-renderer ad slot is hidden -- null
+FAIL  ytm companion ad inside [data-content-type] slot is hidden -- null
+6 check(s) failed
+```
+
+WG-2's own harness also re-run: `node .verify/dev_mobile_ads.js` — `exit=0`:
+`10 mobile ad check(s) passed` (`.verify/qa_wg_regression.txt:9-14`).
+
+`python3 .verify/qa_wg_adguard_sources.py` — `exit=0` (`.verify/qa_wg_adguard_sources.txt`):
+
+```
+INFO  rule 137 <- tracking3_2026-12-14.txt:132405  ||youtube.com/pcs/activeview?xai=
+INFO  rule 152 <- base2_2026-12-14.txt:142586  ||google.com/pagead/1p-user-list/
+INFO  rule 157 <- base2_2026-12-14.txt:44251  ||googlevideo.com/initplayback?source=youtube&*&c=TVHTML5&oad=$xmlhttprequest,domain=youtube.com
+INFO  rule 157 SAFEBLOCK DROPPED MODIFIER: $xmlhttprequest,domain=youtube.com
+PASS  AdGuard line exists: @@||s.youtube.com/api/stats/playback? (tracking3_2026-12-14.txt)
+PASS  AdGuard line exists: @@||google.com/pagead/landing$domain=godaddy.com (base2_2026-12-14.txt)
+PASS  absent whole-site/broad filter '||google.com/pagead/'
+RESULT: all 105 checks passed
+```
+
+`python3 .verify/qa_wg_docs.py` — `exit=0` (`.verify/qa_wg_docs.txt`):
+
+```
+INFO  tools/check_ad_rules.py exit=0 tail='RESULT: all 244 checks passed'
+INFO  tools/check_store_pack.py exit=0 tail='RESULT: all 63 checks passed'
+PASS  README check counts match actual tool output (244 and 63)
+PASS  code declares exactly the three AdGuard mobile selectors
+PASS  manifest declares no css content-script entry
+PASS  listed grep returns no output (exit 1 = no match)
+RESULT: all 53 checks passed (3 observation(s))
+```
+
+Tools, standalone (`.verify/qa_wg_tools.txt`):
+
+```
+$ python3 tools/check_ad_rules.py
+RESULT: all 244 checks passed
+exit=0
+
+$ python3 tools/check_store_pack.py
+RESULT: all 63 checks passed
+exit=0
+```
+
+Regression (`.verify/qa_wg_regression.txt`), every command `exit=0`:
+
+```
+node .verify/dev_page_world.js        all page-world checks passed
+node .verify/dev_mobile_ads.js        10 mobile ad check(s) passed
+node .verify/dev_dom_gaps.js          7 gap check(s) passed
+node .verify/qa_a4_dom.js             13 DOM checks passed
+node .verify/qa_youtube_feed_dom.js   all independent QA checks passed
+node .verify/qa_tiles_dom.js          16 checks passed
+node .verify/qa_midroll_ad.js         15 check(s) passed
+node .verify/qa_a4_page_world.js      14 page-world checks passed
+node .verify/qa_a4_static.js          18 static checks passed
+node .verify/qa_a4_security.js        10 security checks passed
+node .verify/check_scope.js           all checks passed
+node .verify/check_amo_manifest.js    all checks passed
+node .verify/check_resource_types.js  all checks passed
+node .verify/check_youtube_feed.js    all checks passed
+```
+
+### 3. Defect list (findings for the PM to ticket; QA made no product/doc edit)
+
+No blocker or high-severity defect was found. All executable checks pass; the findings below are Low
+docs/comment accuracy issues plus one scope question and one low-risk rule-modifier deviation.
+
+| id | severity | locus | finding | fix direction |
+|---|---|---|---|---|
+| **WG4-D1** | **Low (docs)** | `README.md:525-526` | Known-issues says the `m.youtube.com` selectors "have no live or stub-DOM mobile fixture recorded". A stub-DOM mobile fixture exists at `.verify/dev_mobile_ads.js` (WG-2, 10 checks, exit 0) and this Addendum 5 records independent stub-DOM mobile results (`.verify/qa_wg_mobile.js`, 19 checks). | Reword to "no *live* mobile fixture recorded; stub-DOM covered by `.verify/dev_mobile_ads.js` and QA_REPORT.md Addendum 5", or qualify the sentence to the pre-Addendum-5 record. |
+| **WG4-D2** | **Low (docs)** | `ADGUARD_REVIEW.md:220-221` | §9 status note credits WG-2 with having "closed the G1 XHR path in `content/page-world.js`". `content/page-world.js` is unmodified versus `HEAD`; `patchXhr()` already exists in HEAD commit `91c5160` ("Prune player responses delivered through XMLHttpRequest (G1 / A4-D-1)"), which predates the WG-2 working-tree changes. The shipped tree does have the fix; only the attribution is wrong. | Attribute the XHR closure to `91c5160` / the G1 XHR ticket, not WG-2. |
+| **WG4-D3** | **Low (code comment)** | `content/youtube.js:83-84` | Comment cites "AdGuard Base filter 2.5.11.62 lines 152586, 152589, 152590" for the three mobile selectors. In the fresh `base2_2026-12-14.txt` (Base 2.5.11.62) those selectors are at lines **155290, 155293, 155294**; lines 152586/152589/152590 belong to the older `filter_2.txt` capture (`.verify/adguard_rea/filter_lists.txt:74-76`). The selector text itself matches exactly. | Update the line numbers to `155290, 155293, 155294` (or drop line numbers and keep the version). |
+| **WG4-O1** | **Info / scope** | `ADGUARD_REVIEW.md:289-296`, `:315-457` | §9.2 tags W1 (7 Base rules), W2 (14 tracker rules) and W3 (`removeparam` redirect) as **IMPLEMENT**, but `rules/ads_trackers.json` contains none of them (no `ezojs`/`stickyadstv`/`adthrive`/`mediavine`/`adjust`/`analytics.google`/`plausible`/`segment`/`heap-api` rules, no `redirect` action). The WG-2 ticket summary (mobile YouTube DOM, YouTube-family tracking endpoints, first-party URL paths, pre-paint CSS) matches the shipped 137–157 batch, and WG-2's log explicitly records G8 as skipped. | PM to confirm scope: either drop/mark W1–W3 as deferred in §9.2, or open a ticket for them. Not a defect in the 137–157 batch checked here. |
+| **WG4-R1** | **Low (risk / observation)** | `rules/ads_trackers.json:3050-3063` (rule 157) | Rule 157 reproduces the AdGuard urlFilter exactly but drops AdGuard's `$xmlhttprequest,domain=youtube.com` modifier: SafeBlock applies it to `xmlhttprequest`, `ping` and `other` from any initiator (the file convention has only `urlFilter`+`resourceTypes`, no initiator scoping). The path requires `source=youtube&…&c=TVHTML5&oad=`, and the organic `videoplayback` and non-TVP `initplayback` controls stay allowed, so ordinary-content risk is low. | No action required for this batch; if initiator scoping becomes available (W7), scope it to `youtube.com`. |
+
+### 4. Scope, no-browser caveat, and residual risks
+
+- **No browser test was performed.** All DNR checks use QA's own regex translation of the `urlFilter`
+  syntax (`||`, `*`, `^`, `|`) and simulate the `resourceTypes` gate; they are not evaluated by
+  `chrome.declarativeNetRequest` in Chrome or Firefox. Rule matching, precedence and redirect/allow
+  semantics in the engines are unverified here. All mobile/DOM results come from `node:vm` with QA's own
+  stub DOM (`qa_wg_mobile.js`) and the Developer's stub DOM (`dev_mobile_ads.js`), not from live
+  `m.youtube.com` traffic. The `m.youtube.com` selector coverage is therefore **stub-DOM only**.
+- **Not verifiable without a browser:** real YouTube / m.youtube.com DOM and Lit component names, live
+  SPA timing, actual network enforcement of rules 137–157, AdGuard-vs-SafeBlock efficacy, pre-paint paint
+  timing (G8 is unshipped anyway), and real `XMLHttpRequest`/`fetch` behavior against YouTube's player.
+- **Pre-paint CSS (check 5) is N/A, not tested as shipped,** because no CSS content-script entry exists;
+  the related `data-safeblock-adblocking="off"` off-race is documented in `README.md:119-129` and the
+  injected stylesheet's on/off/toggle behavior is exercised in the mobile stub-DOM harness.
+- **QA touched no product, rule, test or docs file other than `QA_REPORT.md`.** `.verify/qa_wg_*` scripts
+  and logs are the only added files (`.verify/` is git-ignored at `.gitignore:13`). Baseline
+  (`git status --short`, `.verify/qa_wg_git_baseline.txt`) had the six WG-2/WG-3 working-tree edits
+  (`ADGUARD_REVIEW.md`, `README.md`, `content/youtube.js`, `rules/ads_trackers.json`, `store/listing.md`,
+  `tools/check_ad_rules.py`); the final check (`.verify/qa_wg_final_git.txt`) shows those six files with
+  unchanged SHA-256 plus only ` M QA_REPORT.md`.
+- **Not re-derived:** the Developer's `.verify/dev_*` and QA's older `.verify/qa_*` harness internals were
+  executed, not line-reviewed; `store/privacy-policy.md` and screenshots were covered only by
+  `tools/check_store_pack.py` (63/63). The two `tools/*.py` scripts were run, and their diffs were
+  inspected for weakened assertions (only the `SAMPLES` loop line changed in `tools/check_ad_rules.py` to
+  extend the probe list; no check was deleted).
+
+### 5. Verdict
+
+**PASS WITH ISSUES.** All eight WG-4 checks pass on executable evidence: the 157-rule file is structurally
+sound, all 21 WG-2 rules block their target requests and leave every required keep-working control allowed,
+the matcher is non-vacuous with baseline→new red/green flips, the manifest is unchanged at 0.1.4 with
+YouTube-only content scripts and no pre-paint CSS, the mobile stub-DOM behavior works on `m.youtube.com`
+and fails on the pre-WG-2 script, the AdGuard citations exist verbatim, and all 14 regression harnesses
+and both shipped checkers exit 0. The issues are Low docs/comment findings only (`WG4-D1`, `WG4-D2`,
+`WG4-D3`), plus the §9.2 W1–W3 scope question (`WG4-O1`) and the rule-157 initiator-modifier risk
+(`WG4-R1`); none is a blocker or high-severity defect. All mobile results remain stub-DOM only — no
+browser was available. The release gate for WG-5 ("PASS or PASS WITH ISSUES with no blocker/high defect
+open") is met, subject to the PM deciding whether to fix the three Low docs/comment items before or after
+the 0.1.5 packaging commit.
