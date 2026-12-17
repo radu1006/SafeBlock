@@ -14,7 +14,7 @@ Everything the Chrome Web Store asks for when it refuses to publish with:
 Each item below is copy-paste text or a click path. Nothing here changes the
 extension: `manifest.json`, `lib/`, `content/`, `popup/`, `options/`, `rules/` and
 `icons/` are untouched, and `safeblock-extension.zip` is the same build
-(`0.1.5`).
+(`0.1.11`).
 
 ## 0. Where each field goes
 
@@ -40,11 +40,11 @@ the email has to arrive and be clicked before publishing is allowed.
 
 | Fact | Where it is verifiable |
 |---|---|
-| Manifest V3, version `0.1.5`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
+| Manifest V3, version `0.1.11`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
 | No `host_permissions`, no `webRequest`, no background page or service worker, no `<all_urls>` | `manifest.json` (whole file) |
-| Two **static** rulesets: `ads_trackers` (157 rules, ids 1–157, priority 1, enabled) and `adult_filter` (181 rules, ids 1000–1180, priority 2, **disabled**) | `manifest.json:10-23`, `rules/*.json` |
+| Two **static** rulesets: `ads_trackers` (167 rules, ids 1–167, priority 1, enabled) and `adult_filter` (181 rules, ids 1000–1180, priority 2, **disabled**) | `manifest.json:10-23`, `rules/*.json` |
 | Every rule is `{"type": "block"}` — no redirect, no header rewrite | `python3 -c "import json;print({r['action']['type'] for r in json.load(open('rules/ads_trackers.json'))})"` |
-| Two content scripts, both YouTube only: `*://*.youtube.com/*` — an isolated-world DOM pass and a page-world (`world: "MAIN"`) player-response pruner | `manifest.json:24-46` |
+| Three content scripts, all site-scoped: two YouTube only (`*://*.youtube.com/*`) — an isolated-world DOM pass and a page-world (`world: "MAIN"`) player-response pruner — plus one EPORNER only (`*://*.eporner.com/*`) that hides the in-player ad overlay | `manifest.json:24-57` |
 | Storage holds exactly two booleans, `adBlocking` (default `true`) and `adultFilter` (default `false`), in `storage.local` | `lib/settings.js:9-12` |
 | No outbound network calls, no `console.*`, no remote code | `grep -nE "console\.|eval\(|new Function|sendBeacon" lib/*.js content/*.js popup/*.js options/*.js` → no output; `content/page-world.js` only wraps the page's own `fetch` and `XMLHttpRequest` |
 
@@ -122,7 +122,7 @@ SafeBlock blocks unwanted web requests: ad and tracker domains by default, and k
 ### 4.1 `declarativeNetRequest`
 
 ```
-SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 157 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only declarativeNetRequest API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
+SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product itself: the extension ships two static rule lists inside the package (rules/ads_trackers.json, 167 rules; rules/adult_filter.json, 181 rules) and the browser applies them. All rules are static JSON, every action is "block", and the only declarativeNetRequest API call extension code makes is updateEnabledRulesets(), which runs when the user flips a toggle. This is the least-privilege way to block requests: there is no blocking webRequest permission, no background page, and no request data is ever read by extension JavaScript. Without this permission the extension cannot block anything at all.
 ```
 
 ### 4.2 `storage`
@@ -131,22 +131,23 @@ SafeBlock is an ad and tracker blocker, so declarativeNetRequest is the product 
 Used only to remember the user's two on/off switches, in browser.storage.local: adBlocking (default true) and adultFilter (default false). The toolbar popup and the options page both read them so the two surfaces cannot disagree, and the YouTube content script subscribes to storage.onChanged so flipping a switch takes effect without a page reload; that listener reads only those two keys. The choice survives a browser restart. Nothing else is written — no URLs, page titles, history, cookies or page content — and storage.sync is not used, so the values never leave the device. Without this permission every toggle would reset on restart and the opt-in adult filter could not be remembered.
 ```
 
-### 4.3 Host permission (the YouTube content scripts)
+### 4.3 Host permission (the YouTube and EPORNER content scripts)
 
 There is no `host_permissions` key in the manifest; the host access comes from
-the two `content_scripts` entries, both matching `*://*.youtube.com/*`. If the
-dashboard lists `youtube.com` (or `*://*.youtube.com/*`) as the requested host,
-this is the justification for it:
+the three `content_scripts` entries: two matching `*://*.youtube.com/*` and one
+matching `*://*.eporner.com/*`. If the dashboard lists `youtube.com` and
+`eporner.com` (or their match patterns) as the requested hosts, this is the
+justification for them:
 
 ```
-The only site access SafeBlock requests is YouTube: two content scripts in manifest.json, both matching *://*.youtube.com/*. It is needed because YouTube's ads come from youtube.com itself, so the network rule lists cannot remove them. The isolated-world script sees YouTube's elements to click "Skip", to fast-forward an ad only when its end is buffered, and to hide ad-only containers. The page-world script runs at document_start on /watch and deletes the ad keys (adPlacements, playerAds, adSlots) from the player response before the player reads it — same purpose, one step earlier. Scope is youtube.com: no <all_urls> pattern, no host_permissions key. The scripts read YouTube's ad elements, that response, and the host and path that separate /watch from /tv, tv.youtube.com, /embed/ and /shorts/; they read no page text or form input. The DOM pass runs while ad blocking is on; the page-world pruner stops once data-safeblock-adblocking="off" is published, and an absent flag counts as on.
+The only site access SafeBlock requests is YouTube and EPORNER. Two YouTube content scripts (*://*.youtube.com/*) handle ads served from youtube.com itself: an isolated-world pass clicks Skip, fast-forwards only buffered ads, and hides ad-only containers, while a page-world script on /watch deletes ad keys from the player response before it is read. One EPORNER content script (*://*.eporner.com/*) hides the site's ad-only in-player overlay (.vjs-inplayer-container, #adPlayerIfr, #adPlayerIfrMob) with an injected stylesheet while ad blocking is on, since the overlay element is first-party DOM even after its ad request is blocked. Scope is those two domains: no <all_urls> pattern, no host_permissions key. The scripts read no page text or form input and transmit nothing. All passes stop when adBlocking is switched off.
 ```
 
 If the dashboard shows **no host permissions at all**, paste the same text with
 the first clause adjusted to "SafeBlock requests no host permissions; the only
-site access is the YouTube content scripts below, declared with the
-`*://*.youtube.com/*` match pattern" — the reviewers still want the YouTube
-scope explained.
+site access is the YouTube and EPORNER content scripts below, declared with the
+`*://*.youtube.com/*` and `*://*.eporner.com/*` match patterns" — the reviewers
+still want the scoped hosts explained.
 
 ## 5. Privacy practices → Data usage
 
@@ -254,7 +255,7 @@ Run through this before pressing **Submit for review**:
 - [ ] Dashboard → **Settings**: contact email entered **and verified** (§9)
 - [ ] 2-Step Verification on the publisher account (§9.5)
 - [ ] **Save Draft**, reload the item, confirm no error banner remains
-- [ ] Upload `safeblock-extension.zip` (0.1.5) if the draft still holds an older
+- [ ] Upload `safeblock-extension.zip` (0.1.11) if the draft still holds an older
       build, then **Submit for review**
 
 ## 11. What reviewers may still question

@@ -2,13 +2,14 @@
 
 SafeBlock is a small, cross-browser Manifest V3 extension that blocks ad and
 tracker domains with the browser's own `declarativeNetRequest` engine, handles
-YouTube ads with two YouTube-only content scripts, and offers an **optional,
+YouTube ads with two YouTube-only content scripts, hides EPORNER's in-player
+ad overlay with one EPORNER-only content script, and offers an **optional,
 off-by-default** adult content filter.
 
 There is no background page, no remote code, no telemetry and no logging: the
 extension ships two static JSON rule lists and two settings booleans.
 
-> **Status:** early development (`0.1.5`). The extension is loaded unpacked or as
+> **Status:** early development (`0.1.11`). The extension is loaded unpacked or as
 > a temporary add-on; nothing is published to the Chrome Web Store or to
 > addons.mozilla.org. See [Known issues](#known-issues-and-residual-risks) and
 > [`QA_REPORT.md`](QA_REPORT.md) before relying on it.
@@ -22,8 +23,9 @@ Licensed under the [Apache License 2.0](LICENSE) · source:
 
 | Feature | How it works | Default |
 |---|---|---|
-| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 157 rules, ids 1–157, priority 1) blocks known ad/tracker domains for main frames, sub-frames, scripts, images, XHR and media. Rules 110–132 cover video pre-roll: the 21 ad networks that sell in-player and pop-under inventory on tube sites (110–130) and the two `/vast.php?idzone=` ad-request path rules (131–132). Rules 133–136 block four YouTube ad endpoints, 137–151 block YouTube-family tracking endpoints on `youtube.com`, `youtube-nocookie.com`, `youtubekids.com` and `fcmatch.youtube.com`, and 152–157 block narrow first-party URL paths under `google.com/pagead/` plus one `googlevideo.com/initplayback` TV-ad request (see [Video pre-roll ads](#video-pre-roll-ads)). | **On** |
+| Ad and tracker blocking | Static `declarativeNetRequest` ruleset `ads_trackers` (`rules/ads_trackers.json`, 167 rules, ids 1–167, priority 1) blocks known ad/tracker domains for main frames, sub-frames, scripts, images, XHR and media. Rules 110–132 cover video pre-roll: the 21 ad networks that sell in-player and pop-under inventory on tube sites (110–130) and the two `/vast.php?idzone=` ad-request path rules (131–132). Rules 133–136 block four YouTube ad endpoints, 137–151 block YouTube-family tracking endpoints on `youtube.com`, `youtube-nocookie.com`, `youtubekids.com` and `fcmatch.youtube.com`, 152–157 block narrow first-party URL paths under `google.com/pagead/` plus one `googlevideo.com/initplayback` TV-ad request, 158–161 block xHamster's three pre-roll VAST requests (TrafficStars host and `/do2/*/vast?spot=` path, FapHouse wrapper path, and xHamsterLive `unauthPreroll` request), 162–163 block xVideos' ExoClick pre-roll VAST host and path, and 164–167 block EPORNER's first-party pre-roll VAST aggregator, its page-load ad-zone/overlay endpoints (`/xhr/vast/`, `/dot/dot.php`, `/dot/inplayer.php`) and the adblock-fallback landing page `/getadb/` (see [Video pre-roll ads](#video-pre-roll-ads)). | **On** |
 | YouTube ad handling | Two content scripts on `*://*.youtube.com/*`, both declared in `manifest.json`. `content/youtube.js` (isolated world, `document_idle`) clicks a skip button when one appears, seeks an in-stream ad video to its end only when that end is inside `video.seekable` (with a `video.play()` resume if the playhead stays put), and hides ad-only elements with an injected stylesheet — player slots, in-feed and shelf cards, sidebar and search ads, masthead banners, and the merch, shopping and product overlays. An ad inside a feed cell also tags that cell (`ytd-rich-item-renderer`, or `ytm-rich-item-renderer` on `m.youtube.com`, or the Shorts cell) with `safeblock-hidden-tile`; a multi-item container is never collapsed. On `m.youtube.com` the stylesheet also includes three mobile-only selector rules (`lazy-list > ad-slot-renderer`, `ytm-companion-slot[data-content-type] > ytm-companion-ad-renderer`, `ytm-rich-item-renderer > ad-slot-renderer`). `content/page-world.js` (`world: "MAIN"`, `document_start`, `/watch` only) deletes `adPlacements`, `playerAds` and `adSlots` from the `fetch` response and the `XMLHttpRequest` response text for `/youtubei/v1/player` and from the page's `window.ytInitialPlayerResponse` before the player reads them. See [How YouTube ad handling works](#how-youtube-ad-handling-works). | Follows ad blocking (see the first-load caveat below) |
+| EPORNER in-player overlay | One content script on `*://*.eporner.com/*` (`content/eporner.js`, `document_start`) injects a stylesheet hiding the ad-only video overlay (`.vjs-inplayer-container`, `#adPlayerIfr`, `#adPlayerIfrMob`) that EPORNER's player builds even after its ad requests are blocked. It follows `adBlocking` and removes the stylesheet when ad blocking is off. | Follows ad blocking |
 | Adult content filter | Second static ruleset `adult_filter` (`rules/adult_filter.json`, 181 rules) blocks known adult domains. Disabled in the manifest and off in settings until the user turns it on. | **Off (opt-in)** |
 
 The adult filter is **never enabled automatically**. Its ruleset ships with
@@ -32,10 +34,12 @@ The adult filter is **never enabled automatically**. Its ruleset ships with
 
 ### How YouTube ad handling works
 
-SafeBlock ships two content scripts, declared as the two `content_scripts`
-entries in `manifest.json:24-46`. Both match exactly `*://*.youtube.com/*`.
-There is no `host_permissions` key: the host access is the two content-script
-entries, not a separate permission.
+SafeBlock ships three scoped content scripts, declared as the three
+`content_scripts` entries in `manifest.json`: two match exactly
+`*://*.youtube.com/*` (the two described here) and one matches exactly
+`*://*.eporner.com/*` (`content/eporner.js`, documented below). There is no
+`host_permissions` key: the host access is the content-script entries, not a
+separate permission.
 
 **Stage 1 — `content/youtube.js` (isolated world, `document_idle`).** The entry
 lists `lib/compat.js`, `lib/settings.js` and `content/youtube.js` and runs after
@@ -93,7 +97,7 @@ nested `playerResponse` object — from three places:
 
 The file ships inside the package: `tmp/build_zip.py` lists it in the `RUNTIME`
 set, so `safeblock-extension.zip` carries `content/page-world.js` next to
-`content/youtube.js`. It wraps the page's `fetch` and `XMLHttpRequest` only and
+`content/youtube.js` and `content/eporner.js`. It wraps the page's `fetch` and `XMLHttpRequest` only and
 never issues a request of its own.
 
 It makes no extension-API calls, uses no `eval` and initiates no request of its
@@ -141,7 +145,7 @@ the isolated-world pass runs, and no player response is rewritten.
 
 A pre-roll is an ad the player plays before the video starts. Where the player
 fetches that ad from its own ad server, it can be blocked at the network layer
-like any other request, so rules 110–157 of `ads_trackers` cover it:
+like any other request, so rules 110–167 of `ads_trackers` cover it:
 
 - **The VAST ad request.** `declarativeNetRequest` cannot parse the player's
   configuration, but a pre-roll needs an ad document first. The two path rules
@@ -182,11 +186,77 @@ like any other request, so rules 110–157 of `ads_trackers` cover it:
   left out because AdGuard pairs it with an initiator-scoped allow rule that
   SafeBlock does not ship; the check script asserts that `pagead/landing` and
   ordinary `videoplayback` remain allowed.
+- **xHamster pre-roll requests.** Rules 158–161 block the three VAST URLs the
+  xHamster player embeds in `xplayerPluginSettings.ads.vastUrls` and tries in
+  order: TrafficStars (`ts`) at `https://pytabujofobubi.com/do2/<hash>/vast?spot=`,
+  the FapHouse (`fh`) wrapper at `||fallback.xhamster.com/5mqa2/r?`, and the
+  xHamsterLive (`xhl`) request at
+  `||fallback.xhamster.com/api/models/v1st?*widgetName=unauthPreroll`. The player
+  walks the array in order and moves to the next source when one yields no
+  playable ad (`getAdData`), so an unblocked source can still serve the pre-roll;
+  all three are blocked. Rule 158 blocks the observed TrafficStars host and its
+  creative subdomains, while the generic `/do2/*/vast?spot=` path rule (159)
+  covers a rotated TrafficStars host; the site's video is served from `xhcdn.com`,
+  which none of these rules match.
+- **xVideos pre-roll requests.** Rules 162–163 block xVideos' ExoClick video-ad
+  request: the player builds
+  `https://s.pemsrv.com/v1/vast.php?ts=...&idz=3761585...` for the pre-roll and
+  post-roll VAST call, and when it detects an ad blocker it swaps the host for
+  `xv.conf.dyn.ads.excld`, a rotating ExoClick domain. Rule 162 blocks
+  `pemsrv.com` and its creative/impression subdomains, while the path rule
+  `/v1/vast.php?*idz=` (163) blocks the VAST request on whichever host serves
+  it. The site's own video is served from `*.xvideos-cdn.com`, which stays
+  allowed.
+- **EPORNER pre-roll and page-load ads.** The player's `/xhr/video/<id>` response
+  carries `vast.tag = https://www.eporner.com/xhr/vast/`, a first-party
+  aggregator that returns the advertiser VAST tag URL (observed:
+  `tsyndicate.com/do2/.../vast`), and the post-roll tag adds `?roll=postroll`.
+  Rule 164 blocks `||eporner.com/xhr/vast/` so the player never receives a tag
+  URL; the TrafficStars host it returned is already covered by rule 127. The
+  page-load ad zones, including the in-player overlay ad, come from the
+  first-party `/dot/dot.php` request issued by `EP.ads.initialize()`, and
+  `/dot/inplayer.php` is the in-player ad iframe; rules 165–166 block those
+  two paths before any third-party ad creative (the `/dot/dot.php` response
+  referenced tsyndicate, twinrdengine, adtng, magsrv, bbrdbr and other rotating
+  hosts). `/dot/pop4.php` is deliberately **not** blocked: it only sets up the
+  popunder config and defines the adblock-detection marker
+  `exo99HL3903jjdxtrnLoad`, and blocking it makes eporner's `initEPNB()` install
+  a click hijack that replaces the page with `/getadb/?adb=1` (an ad landing
+  page). Rule 167 blocks `||eporner.com/getadb/` so that fallback cannot load
+  even if the marker is missing. The video config endpoint `/xhr/video/`, page
+  scripts, and stream CDN `*.eporner.com` stay allowed.
+
+EPORNER's player still creates an empty ad-only overlay element over the video
+(`.vjs-inplayer-container` holding `#adPlayerIfr` / `#adPlayerIfrMob`) even when
+the `/dot/inplayer.php` request is blocked. `content/eporner.js` runs at
+`document_start` on `*://*.eporner.com/*` and injects a stylesheet that hides
+that container and its iframe slots while `adBlocking` is on; it removes the
+stylesheet if the setting is switched off. It never touches the video or other
+page content.
 
 Those rules are the only way to reach a pre-roll on a site without a content
 script. Sites that stitch an ad creative into their own player from the same host
 and path as the video (no separate ad request) need page-level handling instead;
 that is the gap described under [Limitations](#limitations-and-troubleshooting).
+
+---
+
+## Passkeys and sign-in
+
+SafeBlock does not block or hide passkey (WebAuthn) sign-in. WebAuthn is a
+browser API (`navigator.credentials.create` / `.get`), not a network request,
+and no rule in `ads_trackers` matches sign-in or identity-provider URLs — the
+Google Identity Services script, Google/Apple/Microsoft OAuth authorization
+endpoints, the YouTube sign-in page and site login pages are all left alone
+(asserted by `PASSKEY_ALLOW_SAMPLES` in `tools/check_ad_rules.py`). The content
+scripts never touch `navigator.credentials`; they only hide ad slots and prune
+YouTube ad responses. No `webAuthenticationProxy` permission is declared or
+needed, and no content script or site access was added for this. A live
+headless-Chromium run with the unpacked extension and a CDP virtual
+authenticator proves `create()` + `get()` succeed on a YouTube origin and on a
+neutral origin (`.verify/verify_passkey.js`, log in `.verify/verify_passkey.txt`).
+The opt-in `adult_filter` still blocks the adult sites themselves, including
+their login pages, once the user enables it.
 
 ---
 
@@ -245,7 +315,7 @@ justifications, the data-usage answers and a pre-submit checklist — as
 copy-paste text, [`store/privacy-policy.md`](store/privacy-policy.md) is the
 policy the listing links to, and [`store/screenshots/`](store/screenshots/) holds
 the two 1280x800 screenshots. The upload artifact is `safeblock-extension.zip`
-(manifest `0.1.5`); rebuild it if a runtime file has changed. The publisher
+(manifest `0.1.11`); rebuild it if a runtime file has changed. The publisher
 contact email and its verification are dashboard-only settings and cannot be
 done from this repository.
 
@@ -267,7 +337,7 @@ The options page is `options/options.html`. The popup does not link to it.
 
 | Toggle | Effect | Default |
 |---|---|---|
-| **Block ads and trackers** (`adBlocking`) | Enables the `ads_trackers` ruleset and starts the isolated-world YouTube pass (`content/youtube.js`). Turning it off disables that ruleset, stops that pass, and publishes `data-safeblock-adblocking="off"`, which makes `content/page-world.js` inert from then on (an absent flag counts as on); the adult filter keeps its own state and stays on if it was enabled. | On |
+| **Block ads and trackers** (`adBlocking`) | Enables the `ads_trackers` ruleset and starts the isolated-world YouTube pass (`content/youtube.js`) and the EPORNER overlay hider (`content/eporner.js`). Turning it off disables that ruleset, stops those passes, and publishes `data-safeblock-adblocking="off"`, which makes `content/page-world.js` inert from then on (an absent flag counts as on); the adult filter keeps its own state and stays on if it was enabled. | On |
 | **Block adult content (opt-in)** (`adultFilter`) | Enables the `adult_filter` ruleset. Turning it on shows a confirmation dialog first; cancelling it reverts the checkbox and stores nothing. | **Off** |
 
 Changes take effect immediately — the extension calls
@@ -317,13 +387,14 @@ same settings independently and start or stop themselves.
 
 ```
 manifest.json            MV3 manifest: permissions, rulesets, content scripts, popup/options
-rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-157, priority 1)
+rules/ads_trackers.json  Static DNR block list for ads/trackers (ids 1-167, priority 1)
 rules/adult_filter.json  Static DNR block list for adult domains (ids 1000-1180, priority 2)
 lib/compat.js            Aliases chrome -> browser so one code path works in both engines
 lib/settings.js          Defaults + getSettings()/setSettings() over browser.storage.local
 lib/rules.js             Maps settings to ruleset enable/disable via updateEnabledRulesets()
 content/youtube.js       YouTube per-surface ad pass, isolated world (document_idle): skip click, bounded seek, ad-slot and feed-cell hiding (desktop and m.youtube.com)
 content/page-world.js    YouTube /watch player-response pruner, page world (world: "MAIN", document_start): deletes adPlacements/playerAds/adSlots from fetch, XHR and ytInitialPlayerResponse
+content/eporner.js       EPORNER in-player ad overlay hider, isolated world (document_start): hides .vjs-inplayer-container, #adPlayerIfr and #adPlayerIfrMob while adBlocking is on
 popup/                   Toolbar popup: popup.html, popup.js, popup.css
 options/                 Options page: options.html, options.js, options.css
 icons/                   icon16.png, icon32.png, icon48.png, icon128.png; tools/make_icons.py regenerates them
@@ -336,7 +407,8 @@ RELEASE_REPORT.md        Packaging report: artifact hash, git commit, checks, ro
 ```
 
 There is no page-level adult content script. Domain blocking is done entirely by
-the `adult_filter` ruleset, so the extension never asks for site-wide host access.
+the `adult_filter` ruleset, and every content script is scoped to YouTube or
+EPORNER, so the extension never asks for site-wide host access.
 
 ---
 
@@ -377,8 +449,8 @@ this:
 
 Conventions used by both files:
 
-- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`157`, so the
-  next free id is `158`); adult `1000` and up (currently `1000`–`1180`, so the
+- Keep ids inside the file's range: ads `1`–`999` (currently `1`–`167`, so the
+  next free id is `168`); adult `1000` and up (currently `1000`–`1180`, so the
   next free id is `1181`). Ids must be unique, and the two ranges must not
   overlap.
 - Anchor a domain filter with the `||domain^` form so it matches the domain and
@@ -387,9 +459,12 @@ Conventions used by both files:
   you need something narrower. Rules 1–109 cover `main_frame`, `sub_frame`,
   `script`, `image`, `xmlhttprequest`, `ping`, `object` and `other`, so
   `navigator.sendBeacon()`/`<a ping>` beacons and `<object>`/`<embed>` loads to a
-  listed domain are blocked as well. Rules 110–132 add `media` (110–130 are the
-  tube-site network domains, 131–132 the VAST path rules), because a video
-  pre-roll creative is fetched as a media request. Rules 133–136, 137–151 and
+  listed domain are blocked as well. Rules 110–132 and 158–167 add `media`
+  (110–130 are the tube-site network domains, 131–132 the VAST path rules,
+  158–161 the xHamster pre-roll rules, 162–163 the xVideos ExoClick pre-roll
+  rules, 164–167 the EPORNER VAST aggregator, ad-zone and `/getadb/` rules),
+  because a video pre-roll creative is fetched as a media request.
+  Rules 133–136, 137–151 and
   157 keep narrower endpoint sets: 133, 135, 136, all of 137–151 and 157 use
   only `xmlhttprequest`, `ping` and `other`, while 134 (`||youtube.com/pagead/`)
   and 152–156 (the `google.com/pagead/` paths) use `sub_frame`, `script`,
@@ -397,7 +472,8 @@ Conventions used by both files:
   `main_frame`. The older group keeps the resource set it was last reviewed
   with, so adding `media` there is a separate change.
 - A `urlFilter` without `||` is a substring match anywhere in the URL, which is
-  how the two `/vast.php?idzone=` rules reach an ad server on any host. Only add
+  how the two `/vast.php?idzone=` rules, `/do2/*/vast?spot=` and
+  `/v1/vast.php?*idz=` reach an ad server on any host. Only add
   a path filter when the path is ad-serving by definition, or it blocks ordinary
   content too.
 - Existing rules use `"priority": 1` (ads) and `"priority": 2` (adult).
@@ -427,6 +503,10 @@ Then reload the extension (see below) so the new ruleset is read.
   `.ad-interrupting video`, `ytd-ad-slot-renderer`, …). If YouTube renames or
   restructures them, ad handling silently stops while domain blocking keeps
   working.
+- **EPORNER overlay hiding is also selector-based.** `content/eporner.js` hides
+  `.vjs-inplayer-container`, `#adPlayerIfr` and `#adPlayerIfrMob`; if EPORNER
+  renames those class/id names, the empty overlay container can reappear while
+  the network rules keep blocking its ad requests.
 - **In-feed ad hiding is cosmetic, best-effort DOM filtering.** Sponsored cards
   are hidden by an injected `display: none` style that matches YouTube's current
   custom elements: player-area units (`#player-ads`,
@@ -469,12 +549,13 @@ Then reload the extension (see below) so the new ruleset is read.
   jumping into unfetched data and freezing the player. If the bounded attempts
   leave the playhead in place, the script calls `video.play()` once to resume
   playback.
-- **Ad hiding starts at `document_idle`, not `document_start`.** The injected
-  stylesheet is created by `content/youtube.js`, and `manifest.json` declares no
-  `css` content-script entry, so an ad slot can paint for a frame or more before
-  the style lands. The only `document_start` script, `content/page-world.js`,
-  prunes player-response bodies and does not hide DOM elements; pre-paint CSS
-  (AdGuard review G8) is not shipped.
+- **YouTube ad hiding starts at `document_idle`, not `document_start`.** The
+  injected stylesheet is created by `content/youtube.js`, and `manifest.json`
+  declares no `css` content-script entry, so a YouTube ad slot can paint for a
+  frame or more before the style lands. The `document_start` scripts are
+  `content/page-world.js` (prunes player-response bodies, no DOM hiding) and
+  `content/eporner.js` (creates its overlay style at `document_start`); pre-paint
+  CSS for YouTube (AdGuard review G8) is not shipped.
 - **Unpacked extension needs reloading after code changes.** After editing JS,
   HTML, CSS or rules, click the reload button on the SafeBlock card in
   `chrome://extensions`; in Firefox, remove and re-add the temporary add-on.
@@ -514,7 +595,15 @@ Then reload the extension (see below) so the new ruleset is read.
   filters. Sites change vendors and CDN hostnames; nothing re-checks the list, so
   a network that starts serving from a new host is missed until a rule is added.
   `tools/check_ad_rules.py` proves the shipped filters match the sample URLs they
-  are meant to, not that a given site still uses those hosts.
+  are meant to, not that a given site still uses those hosts. The xHamster
+  rules 158–161 and xVideos rules 162–163 were derived from live page and
+  player-script fetches on 2026-12-15 (xHamster's
+  `xplayerPluginSettings.ads.vastUrls` and three VAST responses; xVideos'
+  `player.html5hls.static.js` VAST URL builder and a `pemsrv.com` VAST
+  response; EPORNER's `/xhr/video/` API `vast.tag`, `/xhr/vast/` aggregator
+  response, `/dot/dot.php` ad-zone response and `/getadb/` fallback), plus a
+  headless Chromium run on 2026-12-15 confirming the EPORNER rules block the
+  ad endpoints while `/dot/pop4.php`, `/xhr/video/` and the stream CDN load.
 
 ### Known issues and residual risks
 
@@ -578,7 +667,7 @@ python3 tools/check_ad_rules.py
 
 The first four commands exit `0` and print nothing on success;
 `tools/check_ad_rules.py` and `tools/check_store_pack.py` print one `PASS` line
-per assertion and exit `0` when they all hold — `244 checks` and `63 checks`
+per assertion and exit `0` when they all hold — `300 checks` and `65 checks`
 respectively on this tree. `tools/check_store_pack.py` derives the rule counts
 and id ranges from the rule files themselves and asserts the two YouTube
 content-script entries, so it tracks the YouTube ruleset growth instead of

@@ -13,6 +13,7 @@ import sys
 import zipfile
 
 RUNTIME = [
+    "content/eporner.js",
     "content/page-world.js",
     "content/youtube.js",
     "icons/icon128.png",

@@ -63,6 +63,52 @@ VIDEO_AD_FILTERS = [
     "/vast.php?*&idzone=",
 ]
 
+# xHamster pre-roll ads. The video page embeds three VAST URLs in
+# xplayerPluginSettings.ads.vastUrls and the player tries them in order:
+#   - TrafficStars ("ts"): https://<rotating-host>/do2/<hash>/vast?spot=
+#     (observed on pytabujofobubi.com, with creatives on its subdomains)
+#   - FapHouse ("fh"): https://fallback.xhamster.com/5mqa2/r?...
+#   - xHamsterLive ("xhl"): https://fallback.xhamster.com/api/models/v1st?...&widgetName=unauthPreroll...
+# The player walks the list when a source yields no ad, so all three request
+# shapes are blocked. The /do2/*/vast?spot= path covers the rotating
+# TrafficStars host; the host rule also stops its creative subdomains.
+XHAMSTER_AD_FILTERS = [
+    "||pytabujofobubi.com^",
+    "/do2/*/vast?spot=",
+    "||fallback.xhamster.com/5mqa2/r?",
+    "||fallback.xhamster.com/api/models/v1st?*widgetName=unauthPreroll",
+]
+
+# xVideos pre-roll ads (ExoClick video ads). player.html5hls.static.js builds
+# https://s.pemsrv.com/v1/vast.php?ts=...&idz=3761585... for the pre-roll and
+# post-roll VAST request, and when an ad blocker is detected swaps the host for
+# xv.conf.dyn.ads.excld (a rotating ExoClick domain). Blocking the pemsrv host
+# and the /v1/vast.php idz path covers both the normal and rotating-host
+# requests; the video itself is served from *.xvideos-cdn.com.
+XVIDEOS_AD_FILTERS = [
+    "||pemsrv.com^",
+    "/v1/vast.php?*idz=",
+]
+
+# EPORNER pre-roll ads. The player's /xhr/video/<id> response carries
+# vast.tag = https://www.eporner.com/xhr/vast/, a first-party aggregator that
+# returns the advertiser VAST tag URL (observed: tsyndicate.com/do2/.../vast),
+# and the post-roll tag adds ?roll=postroll. Blocking the aggregator path stops
+# the pre-roll (and post-roll) before any advertiser VAST is fetched; the site's
+# video config (/xhr/video/) and stream CDN (*.eporner.com) stay allowed.
+EPORNER_AD_FILTERS = [
+    "||eporner.com/xhr/vast/",
+    # The page-load ad zones (including the in-player overlay) are delivered by
+    # /dot/dot.php, and /dot/inplayer.php is the in-player ad iframe.
+    # /dot/pop4.php must keep loading: it defines the adblock-detection marker
+    # exo99HL3903jjdxtrnLoad, and blocking it makes eporner's initEPNB() install
+    # a click hijack that replaces the page with /getadb/ (an ad landing page).
+    # Block that fallback page instead, without breaking pop4.php.
+    "||eporner.com/dot/dot.php",
+    "||eporner.com/dot/inplayer.php",
+    "||eporner.com/getadb/",
+]
+
 # YouTube network blocks AdGuard for Chrome 5.6.2.9 ships in the filter lists it
 # bundles (ADGUARD_REVIEW.md G3, .verify/adguard_rea/filter_lists.txt):
 #   filter_2.txt:142844  ||youtube.com/pagead/
@@ -129,7 +175,8 @@ FIRST_PARTY_PATH_RULES = [
 
 NEW_RULES = ([(name, list(TRACKING_TYPES)) for name in YOUTUBE_TRACKING_FILTERS]
              + [(name, list(types)) for name, types in FIRST_PARTY_PATH_RULES])
-EXPECTED_ADS_RULES = 136 + len(NEW_RULES)
+EXPECTED_ADS_RULES = (136 + len(NEW_RULES) + len(XHAMSTER_AD_FILTERS)
+                      + len(XVIDEOS_AD_FILTERS) + len(EPORNER_AD_FILTERS))
 EXPECTED_ADULT_RULES = 181
 
 # (url, should_be_blocked, why)
@@ -313,6 +360,134 @@ WG2_SAMPLES = [
 ]
 
 
+XHAMSTER_SAMPLES = [
+    # Pre-roll VAST requests the player fetches before playback: all three
+    # xHamster sources must be blocked so no unblocked source can serve one.
+    ("https://pytabujofobubi.com/do2/ebb7dda26f29452f8cd527e84f16137a6b216eb63f6750c4e7c6f056c27dc599f3639970/vast?spot=ebb7dda26f29452f8cd527e84f16137a",
+     True, "xHamster TrafficStars pre-roll VAST request"),
+    ("https://xvacdn77.pytabujofobubi.com/creative.mp4", True,
+     "TrafficStars creative on a subdomain of the ad host"),
+    ("https://rotated-example.invalid/do2/abc123/vast?spot=abc123", True,
+     "TrafficStars VAST path on a rotated ad host"),
+    ("https://fallback.xhamster.com/5mqa2/r?language=en&producerLogin=matrixcash",
+     True, "xHamster FapHouse pre-roll VAST wrapper"),
+    ("https://fallback.xhamster.com/api/models/v1st?userId=abc&widgetName=unauthPreroll&widgetElement=anyElement",
+     True, "xHamsterLive pre-roll VAST request"),
+    # Keep-working controls: the page, its video CDN and non-preroll widgets.
+    ("https://xhamster.com/videos/example-title-12345", False,
+     "the xHamster video page itself must load"),
+    ("https://video-nss.xhcdn.com/key=abc/video.mp4", False,
+     "the site's own video stream must keep working"),
+    ("https://video7.xhcdn.com/key=abc/video.mp4", False,
+     "the site's own video stream must keep working"),
+    ("https://fallback.xhamster.com/api/models/v1st?userId=abc&widgetName=widgetUnderRelated",
+     False, "a non-preroll xHamsterLive widget must keep working"),
+    ("https://fallback.xhamster.com/some-other-path", False,
+     "other fallback.xhamster.com paths must keep working"),
+    ("https://notpytabujofobubi.com/a.js", False,
+     "a domain that only ends with the ad host's name"),
+    ("https://pytabujofobubi.com.evil.example/a.js", False,
+     "the ad host used as a subdomain of another host"),
+]
+
+
+XVIDEOS_SAMPLES = [
+    # Pre-roll VAST request the xVideos player makes through ExoClick: the
+    # normal pemsrv host and the rotating adblock-detected host both use the
+    # same /v1/vast.php path with idz=, and the creative host is a pemsrv
+    # subdomain.
+    ("https://s.pemsrv.com/v1/vast.php?ts=123&idz=3761585&sub=0&tags=exoxvideostargetting,&lan=en",
+     True, "xVideos ExoClick pre-roll VAST request"),
+    ("https://s.kghicvk.com/v1/vast.php?ts=123&idz=3761585&block=1", True,
+     "xVideos VAST request on the rotating adblock-detected host"),
+    ("https://a.pemsrv.com/vstatic/1.jpg", True,
+     "ExoClick video ad impression/creative host"),
+    ("https://example.com/v1/vast.php?idz=1", True,
+     "the xVideos VAST path on another host"),
+    # Keep-working controls: the page, its video CDN and non-VAST URLs.
+    ("https://www.xvideos.com/video.olptcvp7d3c/example-title", False,
+     "the xVideos video page itself must load"),
+    ("https://mp4-gcore.xvideos-cdn.com/abc/6/mp4_sd.mp4?secure=x", False,
+     "the site's own MP4 video stream must keep working"),
+    ("https://hls-gcore.xvideos-cdn.com/abc/6/hls.m3u8", False,
+     "the site's own HLS video stream must keep working"),
+    ("https://example.com/v1/vast.php?other=1", False,
+     "a VAST path without the idz zone parameter must keep working"),
+    ("https://notpemsrv.com/a.js", False,
+     "a domain that only ends with the ad host's name"),
+]
+
+
+EPORNER_SAMPLES = [
+    # The first-party VAST aggregator the EPORNER player calls for pre-roll and
+    # post-roll, plus the advertiser tag it returned when observed.
+    ("https://www.eporner.com/xhr/vast/?vid=NplDeKNgUCb&mobile=false&keywords=&windowWidth=1280&windowHeight=720&playerWidth=1280&playerHeight=720",
+     True, "EPORNER pre-roll VAST aggregator request"),
+    ("https://www.eporner.com/xhr/vast/?roll=postroll&returnId=79&retCnt=0",
+     True, "EPORNER post-roll VAST aggregator request"),
+    ("https://pl.eporner.com/xhr/vast/?vid=abc", True,
+     "EPORNER VAST aggregator on a regional subdomain"),
+    ("https://tsyndicate.com/do2/e432702c34be4f239d7019cda1eae5aa/vast?categories=",
+     True, "the TrafficStars VAST tag the EPORNER aggregator returned"),
+    # Keep-working controls: the page, its config API and its video CDN.
+    ("https://www.eporner.com/video-NplDeKNgUCb/example-title/", False,
+     "the EPORNER video page itself must load"),
+    ("https://www.eporner.com/xhr/video/NplDeKNgUCb?hash=es1bxfliih4o19tz4qk1ky1ner",
+     False, "the player config API must keep working"),
+    ("https://vid-s3-c50-fr-cdn.eporner.com/v6/dZy66OaqcbDOD5dbAO5VEQ/19001222-720p.mp4",
+     False, "the site's own MP4 video stream must keep working"),
+    ("https://static-eu-cdn.eporner.com/js/20261214/media.js", False,
+     "the site's own player script must keep working"),
+    ("https://noteporner.com/xhr/vast/", False,
+     "a domain that only ends with the site's name"),
+    # Page-load ad zones and overlay: the /dot/ ad-serving endpoints.
+    ("https://www.eporner.com/dot/dot.php?v=2&adZones%5B%5D=desktop.adstripe%7Cadstripe%7C1&adZones%5B%5D=desktop.ntv.C%7Cmovieplayer-box-adv-NTVC%7C1",
+     True, "EPORNER page-load ad-zone request (overlay and banners)"),
+    ("https://www.eporner.com/dot/inplayer.php", True,
+     "EPORNER in-player ad iframe"),
+    ("https://www.eporner.com/getadb/?adb=1&mobile=0", True,
+     "EPORNER adblock-fallback ad landing page"),
+    ("https://pl.eporner.com/dot/dot.php?v=2", True,
+     "EPORNER ad-zone request on a regional subdomain"),
+    ("https://www.eporner.com/dot/pop4.php", False,
+     "the anti-adblock marker script must load so initEPNB() does not hijack clicks"),
+    ("https://noteporner.com/dot/dot.php", False,
+     "a domain that only ends with the site's name"),
+    ("https://www.eporner.com/dot/other.php", False,
+     "other /dot/ paths must keep working"),
+]
+
+
+# Passkey (WebAuthn) and sign-in endpoints must not be touched by the ad/tracker
+# ruleset. WebAuthn itself is a browser API with no network request to block,
+# but a sign-in page or the OAuth/GSI script a site loads for passkey sign-in is
+# ordinary first-party or identity-provider traffic. These samples assert that
+# no rule in ads_trackers.json matches any of them. The adult_filter ruleset is
+# separate and deliberately still blocks the adult hosts (xhamster.com,
+# xvideos.com, eporner.com) when the user opts in, so those samples are checked
+# against the ad rules only.
+PASSKEY_ALLOW_SAMPLES = [
+    ("https://accounts.google.com/gsi/client", False,
+     "Google Identity Services client used for passkey sign-in"),
+    ("https://accounts.google.com/o/oauth2/v2/auth?client_id=abc.apps.googleusercontent.com&redirect_uri=https%3A%2F%2Fexample.com%2Fcallback&response_type=code&scope=openid%20email&state=xyz",
+     False, "Google OAuth sign-in authorization request"),
+    ("https://www.youtube.com/signin?action_handle_signin=true&app=desktop&hl=en&next=%2F",
+     False, "YouTube sign-in page"),
+    ("https://cable.ua5v.com/", False,
+     "identity-provider host used for passkey sign-in"),
+    ("https://appleid.apple.com/auth/authorize?client_id=com.web.app&redirect_uri=https%3A%2F%2Fexample.com&response_type=code&scope=name%20email",
+     False, "Apple sign-in authorization request"),
+    ("https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fexample.com&response_type=code&scope=openid",
+     False, "Microsoft sign-in authorization request"),
+    ("https://www.eporner.com/login/", False,
+     "EPORNER sign-in page (ad ruleset; adult filter is opt-in)"),
+    ("https://xhamster.com/login", False,
+     "xHamster sign-in page (ad ruleset; adult filter is opt-in)"),
+    ("https://www.xvideos.com/account/auth?next=%2F", False,
+     "xVideos sign-in page (ad ruleset; adult filter is opt-in)"),
+]
+
+
 def compile_filter(url_filter):
     """Translate a DNR urlFilter into a regex over the whole request URL.
 
@@ -392,9 +567,13 @@ def main():
 
     print("Video pre-roll rules")
     by_filter = {rule["condition"]["urlFilter"]: rule for rule in ads}
-    for url_filter in VIDEO_AD_FILTERS:
+    all_video_filters = (VIDEO_AD_FILTERS + XHAMSTER_AD_FILTERS
+                         + XVIDEOS_AD_FILTERS + EPORNER_AD_FILTERS)
+    for url_filter in all_video_filters:
         check("rule present: " + url_filter, url_filter in by_filter)
-    video_rules = [by_filter[name] for name in VIDEO_AD_FILTERS if name in by_filter]
+    video_rules = [by_filter[name]
+                   for name in all_video_filters
+                   if name in by_filter]
     check("every video rule blocks media requests",
           all("media" in rule["condition"].get("resourceTypes", [])
               for rule in video_rules),
@@ -446,7 +625,9 @@ def main():
     print("Filter matching")
     compiled = [(rule["condition"]["urlFilter"], compile_filter(
         rule["condition"]["urlFilter"])) for rule in ads]
-    for url, expected, why in SAMPLES + WG2_SAMPLES:
+    for url, expected, why in (SAMPLES + WG2_SAMPLES + XHAMSTER_SAMPLES
+                               + XVIDEOS_SAMPLES + EPORNER_SAMPLES
+                               + PASSKEY_ALLOW_SAMPLES):
         hits = [name for name, pattern in compiled if pattern.search(url)]
         blocked = bool(hits)
         check(("blocks   " if expected else "allows   ") + url,

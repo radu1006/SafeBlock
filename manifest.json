@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SafeBlock",
-  "version": "0.1.5",
+  "version": "0.1.11",
   "description": "Cross-browser Manifest V3 ad-blocking extension.",
   "permissions": [
     "declarativeNetRequest",
@@ -42,6 +42,17 @@
       ],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.eporner.com/*"
+      ],
+      "js": [
+        "lib/compat.js",
+        "lib/settings.js",
+        "content/eporner.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "action": {

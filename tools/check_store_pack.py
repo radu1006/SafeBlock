@@ -88,12 +88,20 @@ def main():
         check("permission %r named" % permission, permission in pack)
     check("no host_permissions in manifest", "host_permissions" not in manifest)
     entries = manifest["content_scripts"]
-    check("two content_scripts entries", len(entries) == 2, "found " + str(len(entries)))
-    matches = entries[0]["matches"]
-    check("YouTube match pattern quoted", matches[0] in pack, str(matches))
-    check("both content scripts are YouTube only",
-          all(entry.get("matches") == matches for entry in entries),
+    check("three content_scripts entries", len(entries) == 3, "found " + str(len(entries)))
+    youtube_matches = ["*://*.youtube.com/*"]
+    eporner_matches = ["*://*.eporner.com/*"]
+    check("YouTube match pattern quoted", youtube_matches[0] in pack,
+          str(youtube_matches))
+    check("EPORNER match pattern quoted", eporner_matches[0] in pack,
+          str(eporner_matches))
+    check("two content scripts are YouTube only",
+          [entry.get("matches") for entry in entries[:2]] ==
+          [youtube_matches, youtube_matches],
           str([entry.get("matches") for entry in entries]))
+    check("the third content script matches only EPORNER",
+          entries[2].get("matches") == eporner_matches,
+          str(entries[2].get("matches")))
     check("ads ruleset declared enabled",
           manifest["declarative_net_request"]["rule_resources"][0]["enabled"] is True)
     check("adult ruleset declared disabled",
