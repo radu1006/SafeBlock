@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SafeBlock",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Cross-browser Manifest V3 ad-blocking extension.",
   "permissions": [
     "declarativeNetRequest",

@@ -9,7 +9,7 @@ off-by-default** adult content filter.
 There is no background page, no remote code, no telemetry and no logging: the
 extension ships two static JSON rule lists and two settings booleans.
 
-> **Status:** early development (`0.1.11`). The extension is loaded unpacked or as
+> **Status:** early development (`0.1.12`). The extension is loaded unpacked or as
 > a temporary add-on; nothing is published to the Chrome Web Store or to
 > addons.mozilla.org. See [Known issues](#known-issues-and-residual-risks) and
 > [`QA_REPORT.md`](QA_REPORT.md) before relying on it.
@@ -315,7 +315,7 @@ justifications, the data-usage answers and a pre-submit checklist — as
 copy-paste text, [`store/privacy-policy.md`](store/privacy-policy.md) is the
 policy the listing links to, and [`store/screenshots/`](store/screenshots/) holds
 the two 1280x800 screenshots. The upload artifact is `safeblock-extension.zip`
-(manifest `0.1.11`); rebuild it if a runtime file has changed. The publisher
+(manifest `0.1.12`); rebuild it if a runtime file has changed. The publisher
 contact email and its verification are dashboard-only settings and cannot be
 done from this repository.
 

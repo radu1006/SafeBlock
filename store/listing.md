@@ -14,7 +14,7 @@ Everything the Chrome Web Store asks for when it refuses to publish with:
 Each item below is copy-paste text or a click path. Nothing here changes the
 extension: `manifest.json`, `lib/`, `content/`, `popup/`, `options/`, `rules/` and
 `icons/` are untouched, and `safeblock-extension.zip` is the same build
-(`0.1.11`).
+(`0.1.12`).
 
 ## 0. Where each field goes
 
@@ -40,7 +40,7 @@ the email has to arrive and be clicked before publishing is allowed.
 
 | Fact | Where it is verifiable |
 |---|---|
-| Manifest V3, version `0.1.11`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
+| Manifest V3, version `0.1.12`, permissions exactly `declarativeNetRequest` + `storage` | `manifest.json:2,4,6-9` |
 | No `host_permissions`, no `webRequest`, no background page or service worker, no `<all_urls>` | `manifest.json` (whole file) |
 | Two **static** rulesets: `ads_trackers` (167 rules, ids 1–167, priority 1, enabled) and `adult_filter` (181 rules, ids 1000–1180, priority 2, **disabled**) | `manifest.json:10-23`, `rules/*.json` |
 | Every rule is `{"type": "block"}` — no redirect, no header rewrite | `python3 -c "import json;print({r['action']['type'] for r in json.load(open('rules/ads_trackers.json'))})"` |
@@ -255,7 +255,7 @@ Run through this before pressing **Submit for review**:
 - [ ] Dashboard → **Settings**: contact email entered **and verified** (§9)
 - [ ] 2-Step Verification on the publisher account (§9.5)
 - [ ] **Save Draft**, reload the item, confirm no error banner remains
-- [ ] Upload `safeblock-extension.zip` (0.1.11) if the draft still holds an older
+- [ ] Upload `safeblock-extension.zip` (0.1.12) if the draft still holds an older
       build, then **Submit for review**
 
 ## 11. What reviewers may still question
